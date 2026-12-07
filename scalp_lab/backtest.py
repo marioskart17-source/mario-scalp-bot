@@ -8,7 +8,7 @@ import pandas as pd
 import yaml
 
 from .data import load_ohlc
-from .strategy import candle_signals
+from .strategy import make_signals
 
 
 @dataclass
@@ -91,7 +91,7 @@ def stats(trades: pd.DataFrame, contract_size: float, lot: float, seed: int = 1)
                 ci95_lo=round(float(np.percentile(boot, 2.5)), 4), ci95_hi=round(float(np.percentile(boot, 97.5)), 4))
 
 
-def run(cfg: dict, symbol: str, data_path: str, out_dir: str = "results") -> pd.DataFrame:
+def run(cfg: dict, symbol: str, data_path: str, out_dir: str = "results", only: list | None = None) -> pd.DataFrame:
     sc = cfg["symbols"][symbol]; grid = cfg["grid"][symbol]
     costs = Costs(sc["spread"], sc["slippage"], sc["swap_per_day"],
                   sc["commission_per_lot"] / (sc["contract_size"] * sc["lot"]) if sc["commission_per_lot"] else 0.0)
@@ -101,19 +101,20 @@ def run(cfg: dict, symbol: str, data_path: str, out_dir: str = "results") -> pd.
     print(f"{symbol}: {len(df):,} bars  {df.timestamp.iloc[0]} -> {df.timestamp.iloc[-1]}  (in-sample {len(ins):,} / out-of-sample {len(oos):,})")
     out = []
     for vname, v in cfg["variants"].items():
-        kw = {k: v[k] for k in ("trend_n", "session") if k in v}
+        if only and not any(vname.startswith(x) for x in only):
+            continue
         best = None
         for tp in grid["tp"]:
             for sl in grid["sl"]:
                 for mh in grid["max_hold"]:
-                    tr = simulate(ins, candle_signals(ins, **kw), tp, sl, mh, costs, cfg["rollover_hour_utc"])
+                    tr = simulate(ins, make_signals(ins, v), tp, sl, mh, costs, cfg["rollover_hour_utc"])
                     st = stats(tr, sc["contract_size"], sc["lot"])
                     if st["trades"] >= 100 and (best is None or st["avg_money"] > best[1]["avg_money"]):
                         best = ((tp, sl, mh), st)
         if best is None:
             continue
         (tp, sl, mh), st_in = best
-        tr_o = simulate(oos, candle_signals(oos, **kw), tp, sl, mh, costs, cfg["rollover_hour_utc"])
+        tr_o = simulate(oos, make_signals(oos, v), tp, sl, mh, costs, cfg["rollover_hour_utc"])
         st_o = stats(tr_o, sc["contract_size"], sc["lot"])
         out.append(dict(symbol=symbol, variant=vname, tp=tp, sl=sl, max_hold=mh,
                         **{f"IS_{k}": v for k, v in st_in.items()}, **{f"OOS_{k}": v for k, v in st_o.items()}))
@@ -131,9 +132,10 @@ def main() -> None:
     ap.add_argument("--config", default="config.yaml")
     ap.add_argument("--symbol", required=True)
     ap.add_argument("--data", required=True)
+    ap.add_argument("--only", nargs="*", help="run only variants whose name starts with these")
     a = ap.parse_args()
     cfg = yaml.safe_load(open(a.config))
-    run(cfg, a.symbol, a.data)
+    run(cfg, a.symbol, a.data, only=a.only)
     print("\nPast results on past data. Not financial advice. Money = fixed lot from config, after all costs.")
 
 

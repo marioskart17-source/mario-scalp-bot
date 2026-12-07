@@ -30,3 +30,9 @@ variants:
   candle_trend:   {kind: candle, trend_n: 50}
   candle_session: {kind: candle, session: [7, 17]}
   candle_both:    {kind: candle, trend_n: 50, session: [7, 17]}
+  pullback:         {kind: pullback}
+  pullback_session: {kind: pullback, session: [7, 17]}
+  fade_spike:       {kind: spike, mult: 2.0, mode: fade}
+  fade_spike3:      {kind: spike, mult: 3.0, mode: fade}
+  follow_spike:     {kind: spike, mult: 2.0, mode: follow}
+  follow_spike_ses: {kind: spike, mult: 2.0, mode: follow, session: [7, 17]}

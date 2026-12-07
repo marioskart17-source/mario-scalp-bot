@@ -4,7 +4,7 @@ Research project: fast, small-profit "candle scalping" on gold (XAUUSD) and EURU
 Separate from "Mario Trading AI". Full project brief: `docs/PROJECT_PROMPT.md`.
 
 ## Status
-- Phase 1 (honest backtester): DONE. Phase 2 (capped grid research), Phase 3 (MT5 demo runner): not started.
+- Phase 1 (honest backtester): DONE. Phase 2 (entry ideas + capped grid research): DONE (below). Phase 3 (MT5 demo runner): not started, and not justified yet.
 
 ## Phase 1 results (past data, after spread + slippage + swap, fixed 0.01 lot, parameters chosen on first 70% only)
 Rule tested: green candle -> buy, red -> sell, one trade at a time, with a hard stop, a take profit and a time exit.
@@ -16,6 +16,21 @@ Rule tested: green candle -> buy, red -> sell, one trade at a time, with a hard 
 
 Win rates were 55-80% but every variant lost money after costs. High win rate is not profit.
 Conclusion so far: the plain candle-colour idea has no edge. Next experiments must add a real reason to enter (see docs).
+
+## Phase 2 results
+**Entry ideas** (same costs, 70/30 split, out-of-sample average per trade at 0.01 lot):
+| Idea | Gold 15m | EURUSD 5m |
+|---|---|---|
+| Buy dips in a trend (SMA50/200 + RSI) | -$0.72 to -$0.96 (PF 0.71-0.77) | -$0.12 to -$0.18 (PF 0.73-0.76) |
+| Fade a spike candle (>2-3x ATR) | -$1.35 to -$1.76 (PF 0.54-0.62) | -$0.07 to -$0.17 (PF 0.74-0.82) |
+| Follow a spike candle | -$1.66 to -$1.81 (PF 0.53-0.56) | -$0.12 to -$0.20 (PF 0.63-0.66) |
+None had a positive out-of-sample result.
+
+**Capped buy-only grid on gold** (`python -m scalp_lab.grid --data data/XAUUSD_M15.csv`, $1000, 0.01 base lot, swap + margin stop-out included):
+- Small-step capped grids (3 USD step, 4-6 levels) show large paper gains ($6.5k-$15k) but with **61-79% drawdowns**.
+- Wider steps (5-8 USD) were **wiped out 2-9 times**.
+- Equity peaked at end of 2025 and gave a lot back in 2026 when gold fell. Buy-only grids profit from a rising gold market (2024-2025), so this is not evidence of an edge. Fills are optimistic.
+Conclusion: do not build the live runner yet.
 
 ## Run (Windows or Linux)
     pip install -r requirements.txt
