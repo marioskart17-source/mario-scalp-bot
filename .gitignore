@@ -1,0 +1,10 @@
+data/*
+!data/.gitkeep
+*.csv
+!results/.gitkeep
+results/*
+__pycache__/
+.pytest_cache/
+.env
+*.log
+STOP.txt

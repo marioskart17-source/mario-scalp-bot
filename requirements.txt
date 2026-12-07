@@ -1,0 +1,6 @@
+pandas
+numpy
+matplotlib
+pyyaml
+pytest
+# Phase 3 only (Windows): MetaTrader5

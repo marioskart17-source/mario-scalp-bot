@@ -1,0 +1,32 @@
+# Mario Scalp Bot - Phase 1 backtest config. DEMO / RESEARCH ONLY.
+symbols:
+  XAUUSD:
+    contract_size: 100        # 1 lot = 100 oz -> $100 per $1 move
+    spread: 0.25              # price units (USD)
+    slippage: 0.05            # per side, price units
+    commission_per_lot: 0.0   # money per lot per trade
+    swap_per_day: 0.30        # price units charged per rollover crossed (cost, tune to your broker)
+    lot: 0.01
+  EURUSD:
+    contract_size: 100000
+    spread: 0.00008           # 0.8 pip
+    slippage: 0.00002
+    commission_per_lot: 0.0
+    swap_per_day: 0.00003
+    lot: 0.01
+split: 0.7                    # first 70% = in-sample, last 30% = out-of-sample
+rollover_hour_utc: 22
+grid:                         # parameters searched on in-sample only (price units per symbol below)
+  XAUUSD:
+    tp: [0.5, 1.0, 2.0, 4.0]
+    sl: [2.0, 4.0, 8.0]
+    max_hold: [4, 16, 48]
+  EURUSD:
+    tp: [0.0003, 0.0005, 0.0010]
+    sl: [0.0010, 0.0020, 0.0040]
+    max_hold: [6, 24, 72]
+variants:
+  candle:         {kind: candle}
+  candle_trend:   {kind: candle, trend_n: 50}
+  candle_session: {kind: candle, session: [7, 17]}
+  candle_both:    {kind: candle, trend_n: 50, session: [7, 17]}
