@@ -39,3 +39,9 @@ Conclusion: do not build the live runner yet.
     python -m pytest -q
 
 Costs and grids live in `config.yaml`. Rules: stop is assumed hit first if stop and target share a bar; signals use only closed candles; entry at next bar open.
+
+## Seconds-level scalping check (tick recorder)
+Read-only, places no trades, refuses non-demo accounts. On Windows with MT5 open on the demo account:
+    python -m scalp_lab.tick_recorder --symbol XAUUSD --out data/ticks_XAUUSD.csv      (Ctrl+C to stop)
+    python -m scalp_lab.tick_analyze --ticks data/ticks_XAUUSD.csv --delay 0.3
+Shows, for 1/2/5/10 second holds, whether price moves beat the spread. Record at least a few hours, ideally London + New York.
