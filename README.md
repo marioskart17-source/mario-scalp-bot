@@ -32,6 +32,12 @@ None had a positive out-of-sample result.
 - Equity peaked at end of 2025 and gave a lot back in 2026 when gold fell. Buy-only grids profit from a rising gold market (2024-2025), so this is not evidence of an edge. Fills are optimistic.
 Conclusion: do not build the live runner yet.
 
+## Seconds-level tick test (4.7 h of gold on a demo account)
+Spread $0.15; average move 1s $0.15, 2s $0.23, 5s $0.38, 10s $0.55. Follow-the-last-second and fade-the-last-second both lost about one spread per trade (-$0.145 to -$0.155). Needed hit rate to break even: ~64% at 10s, ~70% at 5s, ~83% at 2s. Simple seconds-level scalping has no edge here.
+
+## Grid, both directions, per year (each year restarts at $1000; `scalp_lab.grid.main_both`)
+Buy-only grids did well in the up years (2024, 2025) and collapsed in 2026 (99% drawdown). Sell-only grids did the opposite. Buy+sell grids had 85-98% drawdowns in every period and were wiped out in 2026. The result follows the market direction of the year, so there is no edge. Fills are optimistic.
+
 ## Run (Windows or Linux)
     pip install -r requirements.txt
     python convert_mt5_csv.py XAUUSD15.csv data/XAUUSD_M15.csv
