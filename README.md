@@ -63,3 +63,8 @@ Live log: results/tick_bot_trades.csv (requested vs filled price, slippage, late
 Buy after a green candle, sell after a red one, per-trade stop-loss, small take-profit, early exit when a closed candle turns against the trade.
     python -m scalp_lab.candle_bot --tf M5 --lot 0.01 --sl 3 --tp 2
 Magic 770078. Log: results/candle_bot_trades.csv. Our backtests of this rule on gold and EURUSD lost money after costs.
+
+## Dashboard (click Start, see trades / losses / net profit) - DEMO ONLY
+Double-click `start_scalp_dashboard.bat` (or `python -m scalp_lab.dashboard`). Your browser opens http://127.0.0.1:8002.
+Needs MT5 open on a DEMO account with Algo Trading green. Runs only on this PC (127.0.0.1), refuses non-demo accounts, gold only,
+lot capped at 0.05. Reads/writes results/candle_bot_trades.csv. Tested here with a simulated MT5, not yet with a real terminal.
