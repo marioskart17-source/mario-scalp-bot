@@ -58,3 +58,8 @@ Shows, for 1/2/5/10 second holds, whether price moves beat the spread. Record at
 Safety: refuses non-demo accounts, magic 770077, hard SL+TP on every order, spread filter, one position at a time,
 max 100 trades/day, daily loss cap (default $20), STOP.txt kill switch, lot cap 0.05. No live-account mode exists.
 Live log: results/tick_bot_trades.csv (requested vs filled price, slippage, latency). Expect losses of about one spread per trade unless replay shows otherwise.
+
+## Candle bot (`scalp_lab/candle_bot.py`) - DEMO ONLY
+Buy after a green candle, sell after a red one, per-trade stop-loss, small take-profit, early exit when a closed candle turns against the trade.
+    python -m scalp_lab.candle_bot --tf M5 --lot 0.01 --sl 3 --tp 2
+Magic 770078. Log: results/candle_bot_trades.csv. Our backtests of this rule on gold and EURUSD lost money after costs.
