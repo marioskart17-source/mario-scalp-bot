@@ -72,3 +72,7 @@ lot capped at 0.05. Reads/writes results/candle_bot_trades.csv. Tested here with
 ### Tick stacker mode (dashboard default)
 Every tick: while the current candle (M1) is green, open up to 5 buys (0.01 lot each, 2 s apart); red -> up to 5 sells. Every position has a stop (default $0.80) and a target of 3/4/5 x the stop. Once the stack is up at least 1 stop-distance and price pulls back $0.30 from its best level, the whole stack is closed ("reversal lock"). Max hold 90 s, 10 s cooldown, daily loss cap on realized + floating loss, gold only, demo only.
 Warning: stacking 5 positions multiplies wins AND losses; a reward:risk ratio does not create an edge, the spread (about $0.15 per position) is paid on every position.
+
+### Test stacker settings on recorded ticks (no orders)
+    python -m scalp_lab.stack_replay --ticks data/ticks_XAUUSD.csv            # dashboard defaults
+    python -m scalp_lab.stack_replay --ticks data/ticks_XAUUSD.csv --sweep    # ~1 min: ranks many settings and re-checks the best on each half of the data
