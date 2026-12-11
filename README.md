@@ -51,3 +51,10 @@ Read-only, places no trades, refuses non-demo accounts. On Windows with MT5 open
     python -m scalp_lab.tick_recorder --symbol XAUUSD --out data/ticks_XAUUSD.csv      (Ctrl+C to stop)
     python -m scalp_lab.tick_analyze --ticks data/ticks_XAUUSD.csv --delay 0.3
 Shows, for 1/2/5/10 second holds, whether price moves beat the spread. Record at least a few hours, ideally London + New York.
+
+## XAUUSD tick bot (`scalp_lab/tick_bot.py`) - DEMO ONLY
+    python -m scalp_lab.tick_bot --mode replay --ticks data/ticks_XAUUSD.csv      # no MT5, no orders
+    python -m scalp_lab.tick_bot --mode demo --lot 0.01                           # live on a DEMO account only
+Safety: refuses non-demo accounts, magic 770077, hard SL+TP on every order, spread filter, one position at a time,
+max 100 trades/day, daily loss cap (default $20), STOP.txt kill switch, lot cap 0.05. No live-account mode exists.
+Live log: results/tick_bot_trades.csv (requested vs filled price, slippage, latency). Expect losses of about one spread per trade unless replay shows otherwise.
