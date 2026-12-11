@@ -7,27 +7,33 @@ from .candle_bot import signal_from_bar, should_close, day_ok
 MAGIC = 770078
 MAX_LOT = 0.05
 LOG_HEADER = ["utc", "side", "entry", "spread", "close_reason", "pnl_money"]
-DEFAULTS = dict(symbol="XAUUSD", tf="M5", lot=0.01, sl=3.0, tp=2.0, max_hold=3, max_spread=0.40,
-                max_trades_day=50, max_daily_loss=20.0, min_body=0.0)
+DEFAULTS = dict(mode="stack", symbol="XAUUSD", tf="M1", lot=0.01, sl=0.8, tp=2.4, max_hold=3, max_spread=0.40,
+                max_trades_day=300, max_daily_loss=20.0, min_body=0.30,
+                rr=3, max_stack=5, step_s=2.0, reverse=0.30, lock_r=1.0, max_hold_s=90, cooldown_s=10)
 
 
 def clean_settings(d: dict | None) -> dict:
     """Validate user settings with hard caps. Raises ValueError on anything unsafe."""
     s = dict(DEFAULTS); s.update({k: v for k, v in (d or {}).items() if k in DEFAULTS})
+    if s["mode"] not in ("stack", "candle"):
+        raise ValueError("Mode must be stack or candle.")
     s["symbol"] = str(s["symbol"]).strip().upper()
     if not s["symbol"].startswith("XAU"):
         raise ValueError("This bot is gold only (symbol must start with XAU).")
     if s["tf"] not in ("M1", "M5", "M15"):
         raise ValueError("Timeframe must be M1, M5 or M15.")
     for k, lo, hi in (("lot", 0.01, MAX_LOT), ("sl", 0.5, 20), ("tp", 0.5, 20), ("max_spread", 0.05, 2.0),
-                      ("max_daily_loss", 1, 100), ("min_body", 0, 5)):
+                      ("max_daily_loss", 1, 100), ("min_body", 0, 5),
+                      ("rr", 1, 5), ("step_s", 0.2, 60), ("reverse", 0.05, 5), ("lock_r", 0.2, 5), ("cooldown_s", 0, 300)):
         s[k] = float(s[k])
         if not lo <= s[k] <= hi:
             raise ValueError(f"{k} must be between {lo} and {hi}.")
-    for k, lo, hi in (("max_hold", 1, 50), ("max_trades_day", 1, 200)):
+    for k, lo, hi in (("max_hold", 1, 50), ("max_trades_day", 1, 500), ("max_stack", 1, 5), ("max_hold_s", 5, 600)):
         s[k] = int(s[k])
         if not lo <= s[k] <= hi:
             raise ValueError(f"{k} must be between {lo} and {hi}.")
+    if s["lot"] * s["max_stack"] > 0.10 + 1e-9:
+        raise ValueError("lot x stack size must be 0.10 or less in total.")
     return s
 
 
@@ -95,7 +101,7 @@ class BotRunner:
     # ---- the loop
     def _run(self, s: dict) -> None:
         try:
-            self._loop(s)
+            self._loop_stack(s) if s["mode"] == "stack" else self._loop(s)
         except Exception as e:                                         # show errors on the page instead of dying silently
             self.state["error"] = f"{type(e).__name__}: {e}"; self.event(f"ERROR {e}")
         finally:
@@ -193,3 +199,124 @@ class BotRunner:
                 self.event("STOP.txt found."); break
             self.stop_evt.wait(self.poll_s)
         close_ours("stopped"); time.sleep(min(0.5, self.poll_s * 2)); reap()
+
+
+    # ---- tick stacker: stack up to N positions with the candle, close on a small reversal
+    def _loop_stack(self, s: dict) -> None:
+        m = self.mt5()
+        if not m.initialize():
+            raise RuntimeError(f"MT5 initialize failed: {m.last_error()}")
+        ai = m.account_info()
+        if ai is None or ai.trade_mode != m.ACCOUNT_TRADE_MODE_DEMO:
+            raise RuntimeError("Not a DEMO account. Refusing to run.")
+        info = m.symbol_info(s["symbol"])
+        if info is None or not m.symbol_select(s["symbol"], True):
+            raise RuntimeError(f"Symbol {s['symbol']} not available in MT5 Market Watch.")
+        tf = dict(M1=m.TIMEFRAME_M1, M5=m.TIMEFRAME_M5, M15=m.TIMEFRAME_M15)[s["tf"]]
+        fm = info.filling_mode
+        fill = m.ORDER_FILLING_IOC if fm & 2 else m.ORDER_FILLING_FOK if fm & 1 else m.ORDER_FILLING_RETURN
+        min_d = (info.trade_stops_level + 2) * info.point
+        sl_d = max(s["sl"], min_d); tp_d = max(s["sl"] * s["rr"], min_d)
+        os.makedirs(os.path.dirname(self.log_path) or ".", exist_ok=True)
+        if not os.path.exists(self.log_path) or os.path.getsize(self.log_path) == 0:
+            with open(self.log_path, "w", newline="") as f:
+                csv.writer(f).writerow(LOG_HEADER)
+        self.state["account"] = ai.login
+        self.event(f"Stack scalper started on DEMO {ai.login}: up to {s['max_stack']} x {s['lot']} lots, stop ${sl_d:.2f}, "
+                   f"target ${tp_d:.2f} (1:{s['rr']}), reversal lock ${s['reverse']}.")
+        tracked: dict = {}; first_t = None; peak = 0.0; last_entry = 0.0; cool_until = 0.0
+        day = None; trades = 0; pnl_day = 0.0; last_key = None; last_ui = 0.0
+
+        def ours():
+            return [x for x in (m.positions_get(symbol=s["symbol"]) or []) if x.magic == MAGIC]
+
+        def close_all(reason: str):
+            for pos in ours():
+                tk = m.symbol_info_tick(s["symbol"])
+                m.order_send(dict(action=m.TRADE_ACTION_DEAL, symbol=s["symbol"], volume=pos.volume,
+                    type=m.ORDER_TYPE_SELL if pos.type == 0 else m.ORDER_TYPE_BUY, position=pos.ticket,
+                    price=tk.bid if pos.type == 0 else tk.ask, deviation=20, magic=MAGIC,
+                    comment="stack close", type_filling=fill))
+                if pos.ticket in tracked:
+                    tracked[pos.ticket]["reason"] = reason
+
+        def reap():
+            nonlocal pnl_day, trades
+            present = {x.ticket for x in ours()}
+            gone = [t for t in tracked if t not in present]
+            if not gone:
+                return
+            rows = []
+            for t in gone:
+                c = tracked.pop(t)
+                pnl = sum(x.profit + x.commission + x.swap for x in (m.history_deals_get(position=t) or []))
+                pnl_day += pnl; trades += 1
+                rows.append([time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), c["side"], c["entry"], c["spr"],
+                             c.get("reason", "stop/target"), round(pnl, 2)])
+            with open(self.log_path, "a", newline="") as f:
+                csv.writer(f).writerows(rows)
+            tot = sum(r[5] for r in rows)
+            self.event(f"Closed {len(rows)} {rows[0][1]} position(s) ({rows[0][4]}): {tot:+.2f}  | today {pnl_day:+.2f}")
+
+        while not self.stop_evt.is_set():
+            now = time.time(); dkey = int(now // 86400)
+            if dkey != day:
+                day, trades, pnl_day = dkey, 0, 0.0; self.state["halted"] = None
+            reap()
+            tk = m.symbol_info_tick(s["symbol"])
+            if tk is None:
+                self.stop_evt.wait(self.poll_s); continue
+            key = (getattr(tk, "time_msc", 0), tk.bid, tk.ask)
+            if key == last_key:
+                self.stop_evt.wait(min(self.poll_s, 0.02)); continue
+            last_key = key
+            pos = ours(); side = (1 if pos[0].type == 0 else -1) if pos else 0
+            floating = 0.0
+            if pos:
+                prof = [((tk.bid - p.price_open) if p.type == 0 else (p.price_open - tk.ask)) for p in pos]
+                avg = sum(prof) / len(prof); floating = sum(pr * p.volume * 100 for pr, p in zip(prof, pos))
+                if first_t is None:
+                    first_t, peak = now, avg
+                peak = max(peak, avg)
+                if floating + pnl_day <= -s["max_daily_loss"]:
+                    close_all("loss cap"); self.state["halted"] = "Daily loss cap reached. Waiting for tomorrow."
+                    self.event(self.state["halted"]); cool_until = now + s["cooldown_s"]
+                elif avg >= s["sl"] * s["lock_r"] and peak - avg >= s["reverse"]:
+                    close_all("reversal lock"); cool_until = now + s["cooldown_s"]
+                elif now - first_t >= s["max_hold_s"]:
+                    close_all("time"); cool_until = now + s["cooldown_s"]
+            else:
+                first_t, peak = None, 0.0
+            if (not self.state["halted"] and now >= cool_until and now - last_entry >= s["step_s"]
+                    and len(pos) < s["max_stack"] and tk.ask - tk.bid <= s["max_spread"]):
+                if trades + len(pos) >= s["max_trades_day"] or pnl_day <= -s["max_daily_loss"]:
+                    self.state["halted"] = "Daily limit reached (trades or loss). Waiting for tomorrow."; self.event(self.state["halted"])
+                else:
+                    rates = m.copy_rates_from_pos(s["symbol"], tf, 0, 1)
+                    if rates is not None and len(rates):
+                        body = (tk.bid + tk.ask) / 2 - float(rates[-1]["open"])
+                        d = 1 if body >= s["min_body"] else -1 if body <= -s["min_body"] else 0
+                        if d and side in (0, d):
+                            px = tk.ask if d == 1 else tk.bid
+                            r = m.order_send(dict(action=m.TRADE_ACTION_DEAL, symbol=s["symbol"], volume=s["lot"],
+                                type=m.ORDER_TYPE_BUY if d == 1 else m.ORDER_TYPE_SELL, price=px,
+                                sl=round(px - d * sl_d, info.digits), tp=round(px + d * tp_d, info.digits),
+                                deviation=20, magic=MAGIC, comment="stack", type_filling=fill))
+                            last_entry = now
+                            if r is not None and r.retcode == m.TRADE_RETCODE_DONE:
+                                for p in ours():
+                                    if p.ticket not in tracked:
+                                        tracked[p.ticket] = dict(side="buy" if d == 1 else "sell", entry=p.price_open,
+                                                                 spr=round(tk.ask - tk.bid, 3))
+                                self.event(f"Opened {'buy' if d == 1 else 'sell'} #{len(pos) + 1} at {r.price}")
+                            else:
+                                self.event("Order rejected: " + str(None if r is None else (r.retcode, r.comment)))
+            if now - last_ui >= 0.5:
+                last_ui = now; a2 = m.account_info()
+                self.state.update(balance=getattr(a2, "balance", None), equity=getattr(a2, "equity", None),
+                                  today_pnl=round(pnl_day, 2), today_trades=trades,
+                                  open=None if not pos else dict(side="buy" if side == 1 else "sell", entry=round(
+                                      sum(p.price_open for p in pos) / len(pos), 2), held=len(pos)))
+            if os.path.exists("STOP.txt"):
+                self.event("STOP.txt found."); break
+        close_all("stopped"); time.sleep(min(0.5, self.poll_s * 2)); reap()

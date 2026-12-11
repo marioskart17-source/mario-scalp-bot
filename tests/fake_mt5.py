@@ -9,9 +9,9 @@ class FakeMT5:
     ORDER_FILLING_IOC, ORDER_FILLING_FOK, ORDER_FILLING_RETURN = 1, 2, 3
     TRADE_ACTION_DEAL, ORDER_TYPE_BUY, ORDER_TYPE_SELL, TRADE_RETCODE_DONE = 1, 0, 1, 10009
 
-    def __init__(self, demo=True, seed=1, bar_every=3):
-        self.rng = np.random.default_rng(seed); self.demo = demo; self.px = 2000.0; self.calls = 0
-        self.bar_every = bar_every; self.bars = [(i, 2000.0, 2000.0) for i in range(5)]; self.pos = None
+    def __init__(self, demo=True, seed=1, bar_every=3, vol=0.03):
+        self.rng = np.random.default_rng(seed); self.vol = vol; self.demo = demo; self.px = 2000.0; self.calls = 0
+        self.bar_every = bar_every; self.bars = [[i, 2000.0, 2000.0] for i in range(5)]; self.positions = []
         self.deals = {}; self.balance = 1000.0; self.ticket = 1000
 
     def initialize(self): return True
@@ -21,41 +21,47 @@ class FakeMT5:
     def symbol_info(self, s): return NS(filling_mode=3, trade_stops_level=10, point=0.01, digits=2)
     def symbol_select(self, s, v): return True
 
-    def symbol_info_tick(self, s):
-        self.px += float(self.rng.normal(0, 0.4))
-        t = NS(bid=self.px - 0.075, ask=self.px + 0.075, time_msc=0)
-        p = self.pos
-        if p:                                                  # broker-side stop / target
-            ex = t.bid if p["type"] == 0 else t.ask; d = 1 if p["type"] == 0 else -1
+    def _step(self):
+        self.px += float(self.rng.normal(0, self.vol)); self.n = getattr(self, "n", 0) + 1
+        bid, ask = self.px - 0.075, self.px + 0.075
+        for p in list(self.positions):                          # broker-side stop / target
+            ex = bid if p["type"] == 0 else ask; d = 1 if p["type"] == 0 else -1
             if (ex - p["entry"]) * d <= -abs(p["entry"] - p["sl"]) or (ex - p["entry"]) * d >= abs(p["tp"] - p["entry"]):
-                self._close(ex)
-        return t
+                self._close(p, ex)
+        return bid, ask
+
+    def symbol_info_tick(self, s):
+        import time; time.sleep(0.002)
+        bid, ask = self._step()
+        return NS(bid=bid, ask=ask, time_msc=self.n)
 
     def copy_rates_from_pos(self, s, tf, a, n):
-        self.calls += 1
+        self.calls += 1; self._step()
         if self.calls % self.bar_every == 0:
-            i, o, c = self.bars[-1]; self.bars.append((i + 1, c, c + float(self.rng.normal(0, 1.0))))
-        arr = np.array(self.bars[-3:], dtype=[("time", "i8"), ("open", "f8"), ("close", "f8")])
-        return arr
+            self.bars[-1][2] = self.px; self.bars.append([self.bars[-1][0] + 1, self.px, self.px])
+        else:
+            self.bars[-1][2] = self.px
+        return np.array([tuple(b) for b in self.bars[-max(n, 3):]], dtype=[("time", "i8"), ("open", "f8"), ("close", "f8")])
 
     def positions_get(self, symbol=None):
-        p = self.pos
-        return [NS(magic=p["magic"], ticket=p["ticket"], volume=p["vol"], type=p["type"])] if p else []
+        return [NS(magic=p["magic"], ticket=p["ticket"], volume=p["vol"], type=p["type"], price_open=p["entry"])
+                for p in self.positions]
 
-    def _close(self, ex):
-        p = self.pos; d = 1 if p["type"] == 0 else -1
+    def _close(self, p, ex):
+        d = 1 if p["type"] == 0 else -1
         profit = (ex - p["entry"]) * d * p["vol"] * 100; self.balance += profit
-        self.deals[p["ticket"]] = [NS(profit=profit, commission=0.0, swap=0.0)]; self.pos = None
+        self.deals[p["ticket"]] = [NS(profit=profit, commission=0.0, swap=0.0)]; self.positions.remove(p)
 
     def order_send(self, req):
-        tk = NS(bid=self.px - 0.075, ask=self.px + 0.075)
+        bid, ask = self.px - 0.075, self.px + 0.075
         if "position" in req:
-            if self.pos:
-                self._close(tk.bid if self.pos["type"] == 0 else tk.ask)
+            for p in list(self.positions):
+                if p["ticket"] == req["position"]:
+                    self._close(p, bid if p["type"] == 0 else ask)
             return NS(retcode=10009, price=req["price"], comment="")
         self.ticket += 1
-        self.pos = dict(ticket=self.ticket, type=req["type"], entry=req["price"], sl=req["sl"], tp=req["tp"],
-                        vol=req["volume"], magic=req["magic"])
+        self.positions.append(dict(ticket=self.ticket, type=req["type"], entry=req["price"], sl=req["sl"], tp=req["tp"],
+                                   vol=req["volume"], magic=req["magic"]))
         return NS(retcode=10009, price=req["price"], comment="", order=self.ticket)
 
     def history_deals_get(self, position=None): return self.deals.get(position, [])

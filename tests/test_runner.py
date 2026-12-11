@@ -16,8 +16,8 @@ def test_stats():
 
 
 def test_runner_trades_and_logs(tmp_path):
-    r = BotRunner(mt5=FakeMT5(), log_path=str(tmp_path / "t.csv"), poll_s=0.002)
-    r.start({"tf": "M5"}); t0 = time.time()
+    r = BotRunner(mt5=FakeMT5(vol=0.4), log_path=str(tmp_path / "t.csv"), poll_s=0.002)
+    r.start({"mode": "candle", "tf": "M5", "sl": 3, "tp": 2}); t0 = time.time()
     while time.time() - t0 < 6 and len(r.trades()) < 5:
         time.sleep(0.05)
     r.stop()
@@ -30,3 +30,25 @@ def test_refuses_real_account(tmp_path):
     r = BotRunner(mt5=FakeMT5(demo=False), log_path=str(tmp_path / "t.csv"), poll_s=0.002)
     r.start({}); time.sleep(0.5)
     assert "DEMO" in (r.state["error"] or "") and not r.state["running"]
+
+
+def test_stack_mode_stacks_and_logs(tmp_path):
+    r = BotRunner(mt5=FakeMT5(seed=5, bar_every=40), log_path=str(tmp_path / "t.csv"), poll_s=0.002)
+    r.start({"mode": "stack", "step_s": 0.2, "min_body": 0.2, "cooldown_s": 0.3, "max_hold_s": 5, "reverse": 0.2})
+    t0 = time.time(); mx = 0
+    while time.time() - t0 < 12 and len(r.trades()) < 12:
+        for e in list(r.events):
+            if "Opened" in e and "#" in e:
+                mx = max(mx, int(e.split("#")[1].split()[0]))
+        time.sleep(0.05)
+    r.stop()
+    assert r.state["error"] is None and not r.state["running"]
+    assert mx >= 2 and mx <= 5                      # it stacked, never above 5
+    assert len(r.trades()) >= 12
+
+
+def test_stack_settings_caps():
+    assert clean_settings({})["rr"] == 3 and clean_settings({"rr": 5})["rr"] == 5
+    for bad in ({"rr": 6}, {"max_stack": 6}, {"lot": 0.05, "max_stack": 5}, {"mode": "live"}):
+        with pytest.raises(ValueError):
+            clean_settings(bad)

@@ -31,18 +31,24 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,t
 .log{font:12.5px/1.6 ui-monospace,Consolas,monospace;color:var(--mute);max-height:230px;overflow:auto}
 h2{font-size:15px;margin:0 0 8px}small{color:var(--mute)}svg{width:100%;height:150px}
 </style></head><body><div class="wrap">
-<header><div><h1>Mario Scalp Bot <span class="badge">DEMO ONLY</span></h1><small>XAUUSD candle bot: buy on green, sell on red, with a stop-loss on every trade</small></div>
+<header><div><h1>Mario Scalp Bot <span class="badge">DEMO ONLY</span></h1><small>XAUUSD scalper: stacks up to 5 buys on a green candle or 5 sells on a red one, stop-loss on every position, closes on a small reversal</small></div>
 <div id="status" class="pill"><span class="dot"></span><span id="stxt">Stopped</span></div></header>
 <div id="alert"></div>
 <div class="card"><div class="controls"><button id="start">Start bot</button><button id="stop" disabled>Stop bot</button>
 <small id="acct"></small></div>
 <div class="settings" id="settings">
-<div><label>Timeframe</label><select id="tf"><option>M1</option><option selected>M5</option><option>M15</option></select></div>
-<div><label>Lot size</label><input id="lot" type="number" step="0.01" min="0.01" max="0.05" value="0.01"></div>
-<div><label>Stop loss ($/oz)</label><input id="sl" type="number" step="0.5" min="0.5" value="3"></div>
-<div><label>Take profit ($/oz)</label><input id="tp" type="number" step="0.5" min="0.5" value="2"></div>
-<div><label>Close after (candles)</label><input id="max_hold" type="number" min="1" value="3"></div>
-<div><label>Daily loss cap ($)</label><input id="max_daily_loss" type="number" min="1" value="20"></div></div></div>
+<div><label>Mode</label><select id="mode"><option value="stack" selected>Tick stacker</option><option value="candle">Candle</option></select></div>
+<div><label>Candle colour timeframe</label><select id="tf"><option selected>M1</option><option>M5</option><option>M15</option></select></div>
+<div><label>Lot per position</label><input id="lot" type="number" step="0.01" min="0.01" max="0.05" value="0.01"></div>
+<div><label>Stop loss ($/oz)</label><input id="sl" type="number" step="0.1" min="0.5" value="0.8"></div>
+<div><label>Reward : risk</label><select id="rr"><option value="3" selected>1 : 3</option><option value="4">1 : 4</option><option value="5">1 : 5</option></select></div>
+<div><label>Max stacked positions</label><input id="max_stack" type="number" min="1" max="5" value="5"></div>
+<div><label>Reversal lock ($)</label><input id="reverse" type="number" step="0.05" min="0.05" value="0.3"></div>
+<div><label>Close after (seconds)</label><input id="max_hold_s" type="number" min="5" value="90"></div>
+<div><label>Daily loss cap ($)</label><input id="max_daily_loss" type="number" min="1" value="20"></div>
+<div><label>Candle mode: take profit ($)</label><input id="tp" type="number" step="0.5" min="0.5" value="2.4"></div>
+<div><label>Candle mode: close after (candles)</label><input id="max_hold" type="number" min="1" value="3"></div></div>
+<small id="riskline"></small></div>
 <div style="height:12px"></div>
 <div class="grid">
 <div class="card"><div class="k">Net profit (all time)</div><div class="v" id="net">$0.00</div></div>
@@ -58,12 +64,15 @@ h2{font-size:15px;margin:0 0 8px}small{color:var(--mute)}svg{width:100%;height:1
 <div style="height:12px"></div>
 <div class="two"><div class="card"><h2>Recent trades</h2><table><thead><tr><th>Time (UTC)</th><th>Side</th><th>Entry</th><th>Closed by</th><th>P/L</th></tr></thead><tbody id="rows"></tbody></table></div>
 <div class="card"><h2>Activity</h2><div class="log" id="log"></div></div></div>
-<p><small>Past results are not a promise. Our tests of this rule lost money after costs, so expect small losses on average. Demo account only. Not financial advice.</small></p>
+<p><small>Past results are not a promise. Our tests of candle-direction rules lost money after costs, so expect losses on average. Stacking 5 positions multiplies both wins and losses. Demo account only. Not financial advice.</small></p>
 </div><script>
 const $=id=>document.getElementById(id), money=v=>(v<0?'-':'')+'$'+Math.abs(v).toFixed(2);
 const cls=(el,v)=>{el.classList.toggle('good',v>0);el.classList.toggle('bad',v<0)};
 async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'X-Scalp':'1','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});return r.json()}
-function settings(){return {tf:$('tf').value,lot:+$('lot').value,sl:+$('sl').value,tp:+$('tp').value,max_hold:+$('max_hold').value,max_daily_loss:+$('max_daily_loss').value}}
+const IDS=['mode','tf','lot','sl','rr','max_stack','reverse','max_hold_s','max_daily_loss','tp','max_hold'];
+function settings(){const o={};IDS.forEach(k=>o[k]=$(k).tagName==='SELECT'&&k!=='mode'&&k!=='tf'?+$(k).value:($(k).type==='number'?+$(k).value:$(k).value));return o}
+function riskline(){const l=+$('lot').value,sl=+$('sl').value,n=+$('max_stack').value,rr=+$('rr').value,risk=n*sl*l*100;$('riskline').textContent=`A full stack of ${n} positions risks about $${risk.toFixed(2)} if every stop is hit (plus spread) and aims for about $${(risk*rr).toFixed(2)} (1:${rr}). Daily loss cap: $${$('max_daily_loss').value}.`}
+IDS.forEach(k=>$(k).addEventListener('input',riskline));
 $('start').onclick=async()=>{$('start').disabled=true;const r=await api('/api/start',settings());if(r.error)alert(r.error);refresh()};
 $('stop').onclick=async()=>{$('stop').disabled=true;await api('/api/stop',{});refresh()};
 function draw(c){const s=$('chart');if(!c.length){s.innerHTML='';return}const mn=Math.min(0,...c),mx=Math.max(0,...c),r=(mx-mn)||1,n=c.length;
@@ -72,8 +81,8 @@ s.innerHTML=`<line x1="0" x2="600" y1="${z}" y2="${z}" stroke="currentColor" opa
 let first=true;
 async function refresh(){try{const d=await api('/api/status'),s=d.state,t=d.stats,td=d.today;
 $('status').classList.toggle('on',s.running);$('stxt').textContent=s.running?'Running':'Stopped';
-$('start').disabled=s.running;$('stop').disabled=!s.running;['tf','lot','sl','tp','max_hold','max_daily_loss'].forEach(k=>$(k).disabled=s.running);
-if(first||s.running){const st=d.settings;for(const k in st)if($(k)&&first)$(k).value=st[k];first=false}
+$('start').disabled=s.running;$('stop').disabled=!s.running;IDS.forEach(k=>$(k).disabled=s.running);
+if(first||s.running){const st=d.settings;for(const k in st)if($(k)&&first)$(k).value=st[k];first=false;riskline()}
 $('acct').textContent=s.account?('Demo account '+s.account+(s.started_at?' | started '+s.started_at+' UTC':'')):'';
 let a='';if(s.error)a+=`<div class="msg err">${s.error}</div>`;if(s.halted)a+=`<div class="msg warn">${s.halted}</div>`;$('alert').innerHTML=a;
 $('net').textContent=money(t.net);cls($('net'),t.net);$('today').textContent=money(td.net);cls($('today'),td.net);
