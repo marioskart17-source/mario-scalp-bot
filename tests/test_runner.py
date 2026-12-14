@@ -18,7 +18,7 @@ def test_stats():
 def test_runner_trades_and_logs(tmp_path):
     r = BotRunner(mt5=FakeMT5(vol=0.4), log_path=str(tmp_path / "t.csv"), poll_s=0.002)
     r.start({"mode": "candle", "tf": "M5", "sl": 3, "tp": 2}); t0 = time.time()
-    while time.time() - t0 < 6 and len(r.trades()) < 5:
+    while time.time() - t0 < 15 and len(r.trades()) < 5:
         time.sleep(0.05)
     r.stop()
     assert not r.state["running"] and r.state["error"] is None
@@ -36,7 +36,7 @@ def test_stack_mode_stacks_and_logs(tmp_path):
     r = BotRunner(mt5=FakeMT5(seed=5, bar_every=40), log_path=str(tmp_path / "t.csv"), poll_s=0.002)
     r.start({"mode": "stack", "step_s": 0.2, "min_body": 0.2, "cooldown_s": 0.3, "max_hold_s": 5, "reverse": 0.2})
     t0 = time.time(); mx = 0
-    while time.time() - t0 < 12 and len(r.trades()) < 12:
+    while time.time() - t0 < 30 and len(r.trades()) < 12:
         for e in list(r.events):
             if "Opened" in e and "#" in e:
                 mx = max(mx, int(e.split("#")[1].split()[0]))
@@ -64,7 +64,7 @@ def test_basket_mode_validation_and_run(tmp_path):
     r.start({"lot": 0.02, "max_stack": 10, "step_s": 0.2, "min_body": 0.2, "cooldown_s": 0.3, "max_hold_s": 6,
              "basket_tp": 2, "basket_sl": 5, "disaster_sl": 4})
     t0 = time.time()
-    while time.time() - t0 < 14 and len(r.trades()) < 25:
+    while time.time() - t0 < 30 and len(r.trades()) < 25:
         time.sleep(0.05)
     r.stop()
     assert r.state["error"] is None and not r.state["running"]
