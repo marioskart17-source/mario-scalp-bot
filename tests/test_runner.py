@@ -34,7 +34,7 @@ def test_refuses_real_account(tmp_path):
 
 def test_stack_mode_stacks_and_logs(tmp_path):
     r = BotRunner(mt5=FakeMT5(seed=5, bar_every=40), log_path=str(tmp_path / "t.csv"), poll_s=0.002)
-    r.start({"mode": "stack", "step_s": 0.2, "min_body": 0.2, "cooldown_s": 0.3, "max_hold_s": 5, "reverse": 0.2})
+    r.start({"mode": "stack", "step_s": 0.2, "min_body": 0.2, "cooldown_s": 0.3, "max_hold_s": 5, "reverse": 0.2, "max_daily_loss": 100, "equity_stop_pct": 0})
     t0 = time.time(); mx = 0
     while time.time() - t0 < 30 and len(r.trades()) < 12:
         for e in list(r.events):
@@ -62,7 +62,7 @@ def test_basket_mode_validation_and_run(tmp_path):
     assert ok["max_stack"] == 10
     r = BotRunner(mt5=FakeMT5(seed=9, bar_every=40), log_path=str(tmp_path / "t.csv"), poll_s=0.002)
     r.start({"lot": 0.02, "max_stack": 10, "step_s": 0.2, "min_body": 0.2, "cooldown_s": 0.3, "max_hold_s": 6,
-             "basket_tp": 2, "basket_sl": 5, "disaster_sl": 4})
+             "basket_tp": 2, "basket_sl": 5, "disaster_sl": 4, "max_daily_loss": 100, "equity_stop_pct": 0})
     t0 = time.time()
     while time.time() - t0 < 30 and len(r.trades()) < 25:
         time.sleep(0.05)
