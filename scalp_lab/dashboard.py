@@ -36,16 +36,22 @@ h2{font-size:15px;margin:0 0 8px}small{color:var(--mute)}svg{width:100%;height:1
 <div id="alert"></div>
 <div class="card"><div class="controls"><button id="start">Start bot</button><button id="stop" disabled>Stop bot</button>
 <small id="acct"></small></div>
+<div class="controls" style="margin-top:0"><small>Presets:</small><button type="button" id="p1" style="background:var(--accent);padding:8px 14px">Careful (5 x 0.01)</button><button type="button" id="p2" style="background:#b7791f;padding:8px 14px">Video-style (10 x 0.02, basket)</button></div>
 <div class="settings" id="settings">
 <div><label>Mode</label><select id="mode"><option value="stack" selected>Tick stacker</option><option value="candle">Candle</option></select></div>
 <div><label>Candle colour timeframe</label><select id="tf"><option selected>M1</option><option>M5</option><option>M15</option></select></div>
 <div><label>Lot per position</label><input id="lot" type="number" step="0.01" min="0.01" max="0.05" value="0.01"></div>
 <div><label>Stop loss ($/oz)</label><input id="sl" type="number" step="0.1" min="0.5" value="0.8"></div>
 <div><label>Reward : risk</label><select id="rr"><option value="3" selected>1 : 3</option><option value="4">1 : 4</option><option value="5">1 : 5</option></select></div>
-<div><label>Max stacked positions</label><input id="max_stack" type="number" min="1" max="5" value="5"></div>
+<div><label>Max stacked positions</label><input id="max_stack" type="number" min="1" max="10" value="5"></div>
 <div><label>Reversal lock ($)</label><input id="reverse" type="number" step="0.05" min="0.05" value="0.3"></div>
 <div><label>Close after (seconds)</label><input id="max_hold_s" type="number" min="5" value="90"></div>
 <div><label>Daily loss cap ($)</label><input id="max_daily_loss" type="number" min="1" value="20"></div>
+<div><label>Basket target ($)</label><input id="basket_tp" type="number" step="0.5" min="0" value="0"></div>
+<div><label>Basket stop ($)</label><input id="basket_sl" type="number" step="0.5" min="0" value="0"></div>
+<div><label>Safety stop per position ($/oz)</label><input id="disaster_sl" type="number" step="0.5" min="0" value="0"></div>
+<div><label>Seconds between entries</label><input id="step_s" type="number" step="0.1" min="0.2" value="2"></div>
+<div><label>Equity stop (% of start)</label><input id="equity_stop_pct" type="number" min="0" value="15"></div>
 <div><label>Candle mode: take profit ($)</label><input id="tp" type="number" step="0.5" min="0.5" value="2.4"></div>
 <div><label>Candle mode: close after (candles)</label><input id="max_hold" type="number" min="1" value="3"></div></div>
 <small id="riskline"></small></div>
@@ -69,9 +75,12 @@ h2{font-size:15px;margin:0 0 8px}small{color:var(--mute)}svg{width:100%;height:1
 const $=id=>document.getElementById(id), money=v=>(v<0?'-':'')+'$'+Math.abs(v).toFixed(2);
 const cls=(el,v)=>{el.classList.toggle('good',v>0);el.classList.toggle('bad',v<0)};
 async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'X-Scalp':'1','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});return r.json()}
-const IDS=['mode','tf','lot','sl','rr','max_stack','reverse','max_hold_s','max_daily_loss','tp','max_hold'];
+const IDS=['mode','tf','lot','sl','rr','max_stack','reverse','max_hold_s','max_daily_loss','tp','max_hold','basket_tp','basket_sl','disaster_sl','step_s','equity_stop_pct'];
+const PRE={p1:{mode:'stack',tf:'M1',lot:0.01,sl:0.8,rr:3,max_stack:5,reverse:0.3,max_hold_s:90,max_daily_loss:20,basket_tp:0,basket_sl:0,disaster_sl:0,step_s:2,equity_stop_pct:15},p2:{mode:'stack',tf:'M1',lot:0.02,sl:0.8,rr:3,max_stack:10,reverse:0.3,max_hold_s:120,max_daily_loss:30,basket_tp:4,basket_sl:10,disaster_sl:4,step_s:0.5,equity_stop_pct:15}};
+function preset(k){for(const f in PRE[k])$(f).value=PRE[k][f];riskline()}
+$('p1').onclick=()=>preset('p1');$('p2').onclick=()=>preset('p2');
 function settings(){const o={};IDS.forEach(k=>o[k]=$(k).tagName==='SELECT'&&k!=='mode'&&k!=='tf'?+$(k).value:($(k).type==='number'?+$(k).value:$(k).value));return o}
-function riskline(){const l=+$('lot').value,sl=+$('sl').value,n=+$('max_stack').value,rr=+$('rr').value,risk=n*sl*l*100;$('riskline').textContent=`A full stack of ${n} positions risks about $${risk.toFixed(2)} if every stop is hit (plus spread) and aims for about $${(risk*rr).toFixed(2)} (1:${rr}). Daily loss cap: $${$('max_daily_loss').value}.`}
+function riskline(){const l=+$('lot').value,sl=+$('sl').value,n=+$('max_stack').value,rr=+$('rr').value,bs=+$('basket_sl').value,bt=+$('basket_tp').value;let t;if(bs>0){t=`Basket mode: up to ${n} positions x ${l} lots (${(n*l).toFixed(2)} lots total). The whole basket closes at +$${bt} or -$${bs} (plus spread and slippage). Daily loss cap $${$('max_daily_loss').value}, equity stop ${$('equity_stop_pct').value}%.`}else{const risk=n*sl*l*100;t=`A full stack of ${n} positions risks about $${risk.toFixed(2)} if every stop is hit (plus spread) and aims for about $${(risk*rr).toFixed(2)} (1:${rr}). Daily loss cap $${$('max_daily_loss').value}.`}$('riskline').textContent=t}
 IDS.forEach(k=>$(k).addEventListener('input',riskline));
 $('start').onclick=async()=>{$('start').disabled=true;const r=await api('/api/start',settings());if(r.error)alert(r.error);refresh()};
 $('stop').onclick=async()=>{$('stop').disabled=true;await api('/api/stop',{});refresh()};

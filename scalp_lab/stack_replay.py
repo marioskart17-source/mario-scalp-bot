@@ -8,11 +8,14 @@ import numpy as np
 import pandas as pd
 
 BASE = dict(lot=0.01, sl=0.8, rr=3.0, max_stack=5, step_s=2.0, min_body=0.30, reverse=0.30, lock_r=1.0,
-            max_hold_s=90.0, cooldown_s=10.0, tf_s=60, delay=0.3, near=0.0, no_flip=False, max_spread=0.40)
+            max_hold_s=90.0, cooldown_s=10.0, tf_s=60, delay=0.3, near=0.0, no_flip=False, max_spread=0.40,
+            basket_tp=0.0, basket_sl=0.0, disaster_sl=4.0)
 
 
 def replay_stack(t, bid, ask, p: dict) -> dict:
-    q = dict(BASE); q.update(p); tp = q["sl"] * q["rr"]; cs = 100.0 * q["lot"]
+    q = dict(BASE); q.update(p); cs = 100.0 * q["lot"]
+    basket = q["basket_tp"] > 0 or q["basket_sl"] > 0
+    stop_d = q["disaster_sl"] if basket else q["sl"]; tp = float("inf") if basket else q["sl"] * q["rr"]
     pos: list = []; pend: list = []; pnls: list = []; reasons: list = []
     cur_b = None; o = hi = lo = 0.0; used = 0; last_entry = -1e9; cool = -1e9; first_t = None; peak = 0.0; stacks = 0
 
@@ -37,8 +40,8 @@ def replay_stack(t, bid, ask, p: dict) -> dict:
             keep = []                                                      # per-position broker stop / target
             for x in pos:
                 pr = (b - x[1]) if x[0] == 1 else (x[1] - a)
-                if pr <= -q["sl"]:
-                    pnls.append(-q["sl"] * cs - 0.0); reasons.append("stop")
+                if pr <= -stop_d:
+                    pnls.append(-stop_d * cs); reasons.append("stop")
                 elif pr >= tp:
                     pnls.append(tp * cs); reasons.append("target")
                 else:
@@ -47,8 +50,13 @@ def replay_stack(t, bid, ask, p: dict) -> dict:
             if not pos:
                 first_t = None; stacks += 1; cool = ti + q["cooldown_s"]
         if pos:
-            avg = float(np.mean([((b - x[1]) if x[0] == 1 else (x[1] - a)) for x in pos])); peak = max(peak, avg)
-            if avg >= q["sl"] * q["lock_r"] and peak - avg >= q["reverse"]:
+            prof = [((b - x[1]) if x[0] == 1 else (x[1] - a)) for x in pos]
+            avg = float(np.mean(prof)); peak = max(peak, avg); fl = sum(prof) * cs
+            if basket and q["basket_tp"] > 0 and fl >= q["basket_tp"]:
+                close_all(a, b, "basket target"); stacks += 1; cool = ti + q["cooldown_s"]
+            elif basket and q["basket_sl"] > 0 and fl <= -q["basket_sl"]:
+                close_all(a, b, "basket stop"); stacks += 1; cool = ti + q["cooldown_s"]
+            elif not basket and avg >= q["sl"] * q["lock_r"] and peak - avg >= q["reverse"]:
                 close_all(a, b, "lock"); stacks += 1; cool = ti + q["cooldown_s"]
             elif ti - first_t >= q["max_hold_s"]:
                 close_all(a, b, "time"); stacks += 1; cool = ti + q["cooldown_s"]
@@ -65,7 +73,8 @@ def replay_stack(t, bid, ask, p: dict) -> dict:
     return dict(trades=len(x), stacks=stacks, win_pct=round(float((x > 0).mean()) * 100, 1), net=round(float(x.sum()), 2),
                 avg=round(float(x.mean()), 3), avg_win=round(float(w.mean()), 2) if len(w) else 0.0,
                 avg_loss=round(float(l.mean()), 2) if len(l) else 0.0, stop_pct=round(float((r == "stop").mean()) * 100, 1),
-                lock_or_time_pct=round(float(np.isin(r, ["lock", "time"]).mean()) * 100, 1))
+                lock_or_time_pct=round(float(np.isin(r, ["lock", "time", "basket target"]).mean()) * 100, 1),
+                basket_stop_pct=round(float((r == "basket stop").mean()) * 100, 1))
 
 
 def load(path: str):
@@ -101,5 +110,9 @@ if __name__ == "__main__":
             print(p, "first half:", replay_stack(t[:half], b[:half], k[:half], p).get("net"),
                   "| second half:", replay_stack(t[half:], b[half:], k[half:], p).get("net"))
     else:
-        print(replay_stack(t, b, k, {}))
+        print("careful stacker :", replay_stack(t, b, k, {}))
+        vid = dict(lot=0.02, max_stack=10, step_s=0.5, basket_tp=4.0, basket_sl=10.0, disaster_sl=4.0, max_hold_s=120)
+        print("video-style     :", replay_stack(t, b, k, vid))
+        for tpv, slv in ((2, 10), (4, 10), (8, 10), (4, 20)):
+            print(f"  basket tp {tpv} / stop {slv}:", replay_stack(t, b, k, {**vid, "basket_tp": tpv, "basket_sl": slv}))
     print("\nPast data, not financial advice.")

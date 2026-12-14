@@ -9,7 +9,8 @@ MAX_LOT = 0.05
 LOG_HEADER = ["utc", "side", "entry", "spread", "close_reason", "pnl_money"]
 DEFAULTS = dict(mode="stack", symbol="XAUUSD", tf="M1", lot=0.01, sl=0.8, tp=2.4, max_hold=3, max_spread=0.40,
                 max_trades_day=300, max_daily_loss=20.0, min_body=0.30,
-                rr=3, max_stack=5, step_s=2.0, reverse=0.30, lock_r=1.0, max_hold_s=90, cooldown_s=10)
+                rr=3, max_stack=5, step_s=2.0, reverse=0.30, lock_r=1.0, max_hold_s=90, cooldown_s=10,
+                basket_tp=0.0, basket_sl=0.0, disaster_sl=0.0, equity_stop_pct=15.0)
 
 
 def clean_settings(d: dict | None) -> dict:
@@ -24,16 +25,19 @@ def clean_settings(d: dict | None) -> dict:
         raise ValueError("Timeframe must be M1, M5 or M15.")
     for k, lo, hi in (("lot", 0.01, MAX_LOT), ("sl", 0.5, 20), ("tp", 0.5, 20), ("max_spread", 0.05, 2.0),
                       ("max_daily_loss", 1, 100), ("min_body", 0, 5),
-                      ("rr", 1, 5), ("step_s", 0.2, 60), ("reverse", 0.05, 5), ("lock_r", 0.2, 5), ("cooldown_s", 0, 300)):
+                      ("rr", 1, 5), ("step_s", 0.2, 60), ("reverse", 0.05, 5), ("lock_r", 0.2, 5), ("cooldown_s", 0, 300),
+                      ("basket_tp", 0, 50), ("basket_sl", 0, 50), ("disaster_sl", 0, 20), ("equity_stop_pct", 0, 50)):
         s[k] = float(s[k])
         if not lo <= s[k] <= hi:
             raise ValueError(f"{k} must be between {lo} and {hi}.")
-    for k, lo, hi in (("max_hold", 1, 50), ("max_trades_day", 1, 500), ("max_stack", 1, 5), ("max_hold_s", 5, 600)):
+    for k, lo, hi in (("max_hold", 1, 50), ("max_trades_day", 1, 500), ("max_stack", 1, 10), ("max_hold_s", 5, 600)):
         s[k] = int(s[k])
         if not lo <= s[k] <= hi:
             raise ValueError(f"{k} must be between {lo} and {hi}.")
-    if s["lot"] * s["max_stack"] > 0.10 + 1e-9:
-        raise ValueError("lot x stack size must be 0.10 or less in total.")
+    if s["lot"] * s["max_stack"] > 0.20 + 1e-9:
+        raise ValueError("lot x stack size must be 0.20 or less in total.")
+    if (s["basket_tp"] > 0 or s["basket_sl"] > 0) and s["basket_sl"] <= 0:
+        raise ValueError("Basket mode needs a basket stop (basket_sl) so a bad basket cannot run away.")
     return s
 
 
@@ -216,14 +220,21 @@ class BotRunner:
         fm = info.filling_mode
         fill = m.ORDER_FILLING_IOC if fm & 2 else m.ORDER_FILLING_FOK if fm & 1 else m.ORDER_FILLING_RETURN
         min_d = (info.trade_stops_level + 2) * info.point
-        sl_d = max(s["sl"], min_d); tp_d = max(s["sl"] * s["rr"], min_d)
+        basket = s["basket_tp"] > 0 or s["basket_sl"] > 0
+        sl_d = max(s["disaster_sl"] if basket and s["disaster_sl"] > 0 else s["sl"], min_d)
+        tp_d = 0.0 if basket else max(s["sl"] * s["rr"], min_d)
+        start_eq = float(getattr(ai, "equity", 0) or getattr(ai, "balance", 0) or 0); eq_now = start_eq
         os.makedirs(os.path.dirname(self.log_path) or ".", exist_ok=True)
         if not os.path.exists(self.log_path) or os.path.getsize(self.log_path) == 0:
             with open(self.log_path, "w", newline="") as f:
                 csv.writer(f).writerow(LOG_HEADER)
         self.state["account"] = ai.login
-        self.event(f"Stack scalper started on DEMO {ai.login}: up to {s['max_stack']} x {s['lot']} lots, stop ${sl_d:.2f}, "
-                   f"target ${tp_d:.2f} (1:{s['rr']}), reversal lock ${s['reverse']}.")
+        if basket:
+            self.event(f"Basket scalper started on DEMO {ai.login}: up to {s['max_stack']} x {s['lot']} lots, basket target "
+                       f"${s['basket_tp']}, basket stop ${s['basket_sl']}, safety stop per position ${sl_d:.2f}, equity stop {s['equity_stop_pct']}%.")
+        else:
+            self.event(f"Stack scalper started on DEMO {ai.login}: up to {s['max_stack']} x {s['lot']} lots, stop ${sl_d:.2f}, "
+                       f"target ${tp_d:.2f} (1:{s['rr']}), reversal lock ${s['reverse']}.")
         tracked: dict = {}; first_t = None; peak = 0.0; last_entry = 0.0; cool_until = 0.0
         day = None; trades = 0; pnl_day = 0.0; last_key = None; last_ui = 0.0
 
@@ -281,7 +292,14 @@ class BotRunner:
                 if floating + pnl_day <= -s["max_daily_loss"]:
                     close_all("loss cap"); self.state["halted"] = "Daily loss cap reached. Waiting for tomorrow."
                     self.event(self.state["halted"]); cool_until = now + s["cooldown_s"]
-                elif avg >= s["sl"] * s["lock_r"] and peak - avg >= s["reverse"]:
+                elif s["equity_stop_pct"] > 0 and eq_now <= start_eq * (1 - s["equity_stop_pct"] / 100):
+                    close_all("equity stop"); self.state["halted"] = "Equity stop reached. Bot stopped trading until you restart it."
+                    self.event(self.state["halted"]); cool_until = now + 10 ** 9
+                elif basket and s["basket_tp"] > 0 and floating >= s["basket_tp"]:
+                    close_all("basket target"); cool_until = now + s["cooldown_s"]
+                elif basket and s["basket_sl"] > 0 and floating <= -s["basket_sl"]:
+                    close_all("basket stop"); cool_until = now + s["cooldown_s"]
+                elif not basket and avg >= s["sl"] * s["lock_r"] and peak - avg >= s["reverse"]:
                     close_all("reversal lock"); cool_until = now + s["cooldown_s"]
                 elif now - first_t >= s["max_hold_s"]:
                     close_all("time"); cool_until = now + s["cooldown_s"]
@@ -300,7 +318,7 @@ class BotRunner:
                             px = tk.ask if d == 1 else tk.bid
                             r = m.order_send(dict(action=m.TRADE_ACTION_DEAL, symbol=s["symbol"], volume=s["lot"],
                                 type=m.ORDER_TYPE_BUY if d == 1 else m.ORDER_TYPE_SELL, price=px,
-                                sl=round(px - d * sl_d, info.digits), tp=round(px + d * tp_d, info.digits),
+                                sl=round(px - d * sl_d, info.digits), tp=round(px + d * tp_d, info.digits) if tp_d else 0.0,
                                 deviation=20, magic=MAGIC, comment="stack", type_filling=fill))
                             last_entry = now
                             if r is not None and r.retcode == m.TRADE_RETCODE_DONE:
@@ -312,7 +330,7 @@ class BotRunner:
                             else:
                                 self.event("Order rejected: " + str(None if r is None else (r.retcode, r.comment)))
             if now - last_ui >= 0.5:
-                last_ui = now; a2 = m.account_info()
+                last_ui = now; a2 = m.account_info(); eq_now = float(getattr(a2, "equity", eq_now) or eq_now)
                 self.state.update(balance=getattr(a2, "balance", None), equity=getattr(a2, "equity", None),
                                   today_pnl=round(pnl_day, 2), today_trades=trades,
                                   open=None if not pos else dict(side="buy" if side == 1 else "sell", entry=round(

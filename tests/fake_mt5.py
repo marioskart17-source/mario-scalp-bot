@@ -26,7 +26,7 @@ class FakeMT5:
         bid, ask = self.px - 0.075, self.px + 0.075
         for p in list(self.positions):                          # broker-side stop / target
             ex = bid if p["type"] == 0 else ask; d = 1 if p["type"] == 0 else -1
-            if (ex - p["entry"]) * d <= -abs(p["entry"] - p["sl"]) or (ex - p["entry"]) * d >= abs(p["tp"] - p["entry"]):
+            if (ex - p["entry"]) * d <= -abs(p["entry"] - p["sl"]) or (p["tp"] and (ex - p["entry"]) * d >= abs(p["tp"] - p["entry"])):
                 self._close(p, ex)
         return bid, ask
 

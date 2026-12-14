@@ -49,6 +49,25 @@ def test_stack_mode_stacks_and_logs(tmp_path):
 
 def test_stack_settings_caps():
     assert clean_settings({})["rr"] == 3 and clean_settings({"rr": 5})["rr"] == 5
-    for bad in ({"rr": 6}, {"max_stack": 6}, {"lot": 0.05, "max_stack": 5}, {"mode": "live"}):
+    for bad in ({"rr": 6}, {"max_stack": 11}, {"lot": 0.05, "max_stack": 5}, {"mode": "live"}):
         with pytest.raises(ValueError):
             clean_settings(bad)
+
+
+def test_basket_mode_validation_and_run(tmp_path):
+    for bad in ({"basket_tp": 3}, {"lot": 0.03, "max_stack": 10}):
+        with pytest.raises(ValueError):
+            clean_settings(bad)
+    ok = clean_settings({"lot": 0.02, "max_stack": 10, "basket_tp": 3, "basket_sl": 8, "disaster_sl": 4})
+    assert ok["max_stack"] == 10
+    r = BotRunner(mt5=FakeMT5(seed=9, bar_every=40), log_path=str(tmp_path / "t.csv"), poll_s=0.002)
+    r.start({"lot": 0.02, "max_stack": 10, "step_s": 0.2, "min_body": 0.2, "cooldown_s": 0.3, "max_hold_s": 6,
+             "basket_tp": 2, "basket_sl": 5, "disaster_sl": 4})
+    t0 = time.time()
+    while time.time() - t0 < 14 and len(r.trades()) < 25:
+        time.sleep(0.05)
+    r.stop()
+    assert r.state["error"] is None and not r.state["running"]
+    rows = r.trades()
+    assert len(rows) >= 25
+    assert any(x["close_reason"].startswith("basket") for x in rows)
