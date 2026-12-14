@@ -80,3 +80,6 @@ Warning: stacking 5 positions multiplies wins AND losses; a reward:risk ratio do
 ### Basket ("video-style") mode - demo only, extra limits
 Up to 10 positions x 0.02 lots (0.20 lots total cap), opened 0.5 s apart while the candle runs one way. No tight stop on each position: the WHOLE basket closes at a profit target (default +$4) or a basket stop (default -$10). Safety: per-position disaster stop ($4/oz), 120 s max hold, daily loss cap, equity stop (15% of the starting equity, stops the bot until restarted), demo-only check. Presets in the dashboard: "Careful" and "Video-style".
 Replay it first: `python -m scalp_lab.stack_replay --ticks data/ticks_XAUUSD.csv` prints both profiles and four basket target/stop pairs.
+
+### "Why does it lose?" report
+Double-click `run_replay.bat` (needs data\ticks_XAUUSD.csv). It prints what price does after each candle trigger (how often it continues, best/worst point reached, stop-first vs target-first, by UTC hour), then the stacker and basket results, and saves results\replay_report.txt.

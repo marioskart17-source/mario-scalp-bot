@@ -77,6 +77,38 @@ def replay_stack(t, bid, ask, p: dict) -> dict:
                 basket_stop_pct=round(float((r == "basket stop").mean()) * 100, 1))
 
 
+def diagnose(t, bid, ask, min_body=0.30, tf_s=60, hold_s=90.0, delay=0.3, sl=0.8, rr=3.0):
+    """WHY does the rule lose? For every candle, find the first moment the candle is min_body away from its open
+    (the bot's trigger), enter in that direction, and measure what price does over the next hold_s seconds."""
+    mid = (bid + ask) / 2; bk = (t // tf_s).astype(np.int64); ev = []
+    starts = np.r_[0, np.flatnonzero(np.diff(bk)) + 1]; ends = np.r_[starts[1:], len(t)]
+    for a, b in zip(starts, ends):
+        body = mid[a:b] - mid[a]; hit = np.flatnonzero(np.abs(body) >= min_body)
+        if not len(hit):
+            continue
+        i0 = a + hit[0]; d = 1 if body[hit[0]] > 0 else -1
+        ie = int(np.searchsorted(t, t[i0] + delay)); ix = int(np.searchsorted(t, t[ie] + hold_s)) if ie < len(t) else len(t)
+        if ie >= len(t) - 1 or ix >= len(t):
+            continue
+        entry = ask[ie] if d == 1 else bid[ie]
+        pr = (bid[ie:ix + 1] - entry) if d == 1 else (entry - ask[ie:ix + 1])        # profit if closed at each tick
+        up = np.flatnonzero(pr >= sl * rr); dn = np.flatnonzero(pr <= -sl)
+        first_win = (len(up) > 0) and (len(dn) == 0 or up[0] < dn[0])
+        ev.append((t[ie], d, pr[-1], pr.max(), pr.min(), first_win, len(dn) > 0 and (len(up) == 0 or dn[0] < up[0]),
+                   pr.max() >= sl))
+    if len(ev) < 10:
+        return dict(events=len(ev), note="too few candle triggers in this file")
+    e = np.array(ev, dtype=float); hrs = ((e[:, 0] // 3600) % 24).astype(int)
+    out = dict(events=len(e), spread_avg=round(float(np.mean(ask - bid)), 3),
+               continued_pct=round(float((e[:, 2] > 0).mean()) * 100, 1), avg_result_after_hold=round(float(e[:, 2].mean()), 3),
+               avg_best_point_MFE=round(float(e[:, 3].mean()), 2), avg_worst_point_MAE=round(float(e[:, 4].mean()), 2),
+               reached_plus_stop_pct=round(float(e[:, 7].mean()) * 100, 1), stop_hit_first_pct=round(float(e[:, 6].mean()) * 100, 1),
+               target_hit_first_pct=round(float(e[:, 5].mean()) * 100, 1))
+    out["by_utc_hour"] = {int(h): dict(n=int((hrs == h).sum()), avg_MFE=round(float(e[hrs == h, 3].mean()), 2),
+                                       continued_pct=round(float((e[hrs == h, 2] > 0).mean()) * 100)) for h in sorted(set(hrs))}
+    return out
+
+
 def load(path: str):
     d = pd.read_csv(path)
     return d["time_msc"].to_numpy() / 1000.0, d["bid"].to_numpy(), d["ask"].to_numpy()
@@ -96,23 +128,27 @@ def sweep(t, bid, ask) -> pd.DataFrame:
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("--ticks", required=True); ap.add_argument("--sweep", action="store_true")
-    a = ap.parse_args(); t, b, k = load(a.ticks)
+    a = ap.parse_args(); t, bd, ak = load(a.ticks)
     print(f"{len(t):,} ticks over {(t[-1] - t[0]) / 3600:.1f} hours")
     if a.sweep:
         pd.set_option("display.width", 220)
-        s = sweep(t, b, k); half = len(t) // 2
-        print("\nTOP 8 by net money (whole data):"); print(s.head(8).to_string(index=False))
-        print("\nWORST 3:"); print(s.tail(3).to_string(index=False))
+        sw = sweep(t, bd, ak); half = len(t) // 2
+        print("\nTOP 8 by net money (whole data):"); print(sw.head(8).to_string(index=False))
+        print("\nWORST 3:"); print(sw.tail(3).to_string(index=False))
         print("\nCheck the best setting on each half separately (a real edge must win on both):")
         keys = ["sl", "min_body", "max_stack", "max_hold_s", "no_flip", "near"]
-        for _, row in s.head(3).iterrows():
-            p = {k2: row[k2] for k2 in keys}
-            print(p, "first half:", replay_stack(t[:half], b[:half], k[:half], p).get("net"),
-                  "| second half:", replay_stack(t[half:], b[half:], k[half:], p).get("net"))
+        for _, row in sw.head(3).iterrows():
+            pp = {k2: row[k2] for k2 in keys}
+            print(pp, "first half:", replay_stack(t[:half], bd[:half], ak[:half], pp).get("net"),
+                  "| second half:", replay_stack(t[half:], bd[half:], ak[half:], pp).get("net"))
     else:
-        print("careful stacker :", replay_stack(t, b, k, {}))
+        print("\nWHY IT LOSES - what price does after the bot's trigger (one position, 90 s):")
+        for key, val in diagnose(t, bd, ak).items():
+            print(f"  {key}: {val}")
+        print()
+        print("careful stacker :", replay_stack(t, bd, ak, {}))
         vid = dict(lot=0.02, max_stack=10, step_s=0.5, basket_tp=4.0, basket_sl=10.0, disaster_sl=4.0, max_hold_s=120)
-        print("video-style     :", replay_stack(t, b, k, vid))
+        print("video-style     :", replay_stack(t, bd, ak, vid))
         for tpv, slv in ((2, 10), (4, 10), (8, 10), (4, 20)):
-            print(f"  basket tp {tpv} / stop {slv}:", replay_stack(t, b, k, {**vid, "basket_tp": tpv, "basket_sl": slv}))
+            print(f"  basket tp {tpv} / stop {slv}:", replay_stack(t, bd, ak, {**vid, "basket_tp": tpv, "basket_sl": slv}))
     print("\nPast data, not financial advice.")
