@@ -2,6 +2,7 @@
 from __future__ import annotations
 import csv, os, threading, time
 from collections import deque
+from .feed import LockedMT5
 from .candle_bot import signal_from_bar, should_close, day_ok
 
 MAGIC = 770078
@@ -60,7 +61,7 @@ class BotRunner:
     def __init__(self, mt5=None, log_path: str = "results/candle_bot_trades.csv", poll_s: float = 0.5):
         self._mt5 = mt5; self.log_path = log_path; self.poll_s = poll_s
         self.thread: threading.Thread | None = None; self.stop_evt = threading.Event(); self.lock = threading.Lock()
-        self.events: deque = deque(maxlen=80); self.settings = dict(DEFAULTS)
+        self.events: deque = deque(maxlen=80); self.signals: deque = deque(maxlen=60); self.settings = dict(DEFAULTS)
         self.state = dict(running=False, error=None, account=None, balance=None, equity=None, open=None,
                           today_pnl=0.0, today_trades=0, halted=None, started_at=None)
 
@@ -69,6 +70,8 @@ class BotRunner:
         if self._mt5 is None:
             import MetaTrader5 as m
             self._mt5 = m
+        if not isinstance(self._mt5, LockedMT5):
+            self._mt5 = LockedMT5(self._mt5)
         return self._mt5
 
     def event(self, msg: str) -> None:
@@ -84,7 +87,8 @@ class BotRunner:
         tr = self.trades(); today = time.strftime("%Y-%m-%d", time.gmtime())
         return dict(state=dict(self.state), settings=self.settings, stats=compute_stats(tr),
                     today=compute_stats([t for t in tr if t["utc"].startswith(today)]) | {"curve": []},
-                    recent=tr[-40:][::-1], events=list(self.events))
+                    recent=tr[-40:][::-1], events=list(self.events),
+                    signals=list(self.signals)[:30], server_time=time.time())
 
     # ---- control
     def start(self, settings: dict | None) -> None:
@@ -197,6 +201,7 @@ class BotRunner:
                                         cur = dict(ticket=mine[0].ticket, s=sig, side="buy" if sig == 1 else "sell",
                                                    entry=r.price, spr=round(tk.ask - tk.bid, 3)); held = 0
                                         self.event(f"Opened {cur['side']} at {r.price}")
+                                        self.signals.appendleft(dict(t=time.time(), side=cur["side"], symbol=s["symbol"], price=r.price))
                                 else:
                                     self.event("Order rejected: " + str(None if r is None else (r.retcode, r.comment)))
             if os.path.exists("STOP.txt"):
@@ -327,6 +332,7 @@ class BotRunner:
                                         tracked[p.ticket] = dict(side="buy" if d == 1 else "sell", entry=p.price_open,
                                                                  spr=round(tk.ask - tk.bid, 3))
                                 self.event(f"Opened {'buy' if d == 1 else 'sell'} #{len(pos) + 1} at {r.price}")
+                                self.signals.appendleft(dict(t=time.time(), side="buy" if d == 1 else "sell", symbol=s["symbol"], price=r.price))
                             else:
                                 self.event("Order rejected: " + str(None if r is None else (r.retcode, r.comment)))
             if now - last_ui >= 0.5:

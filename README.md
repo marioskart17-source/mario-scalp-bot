@@ -83,3 +83,6 @@ Replay it first: `python -m scalp_lab.stack_replay --ticks data/ticks_XAUUSD.csv
 
 ### "Why does it lose?" report
 Double-click `run_replay.bat` (needs data\ticks_XAUUSD.csv). It prints what price does after each candle trigger (how often it continues, best/worst point reached, stop-first vs target-first, by UTC hour), then the stacker and basket results, and saves results\replay_report.txt.
+
+### New dashboard design (Mario AI)
+Sidebar (Dashboard, AI Signals, Analytics, Backtest, Settings, Notifications, Profile), top bar with pair search / Start-Stop / Live status, KPI cards, candlestick chart with 1m-1D timeframes and moving averages, Market Insight, Performance Overview, Open Trades and Recent Signals. All numbers are real (MT5 account, open positions and results/candle_bot_trades.csv); nothing is sample data. Chart pairs: XAUUSD, EURUSD, GBPUSD, USDJPY (add them to MT5 Market Watch). Read-only data; the bot itself still trades gold only on a demo account.
