@@ -74,6 +74,20 @@ class BotRunner:
             self._mt5 = LockedMT5(self._mt5)
         return self._mt5
 
+    def reject(self, m, r) -> None:
+        """Explain a failed order and stop after 5 failures in a row instead of spamming."""
+        if r is None:
+            why = f"MT5 gave no answer ({m.last_error()}). Check that the green Algo Trading button is ON in MT5, the terminal is open and logged in, and the gold symbol is in Market Watch."
+        else:
+            why = f"{r.retcode} {r.comment}"
+            if r.retcode == 10027:
+                why += " (Algo Trading is switched off in MT5: click the Algo Trading button so it turns green)"
+        self.rejects = getattr(self, "rejects", 0) + 1
+        self.event("Order rejected: " + why, "alert")
+        if self.rejects >= 5:
+            self.state["halted"] = "Stopped after 5 rejected orders in a row. " + why
+            self.stop_evt.set()
+
     def event(self, msg: str, kind: str | None = None) -> None:
         if kind is None:
             kind = ("trade" if msg.startswith("Opened") else "result" if msg.startswith("Closed") else
@@ -203,10 +217,10 @@ class BotRunner:
                                     if mine:
                                         cur = dict(ticket=mine[0].ticket, s=sig, side="buy" if sig == 1 else "sell",
                                                    entry=r.price, spr=round(tk.ask - tk.bid, 3)); held = 0
-                                        self.event(f"Opened {cur['side']} at {r.price}")
+                                        self.rejects = 0; self.event(f"Opened {cur['side']} at {r.price}")
                                         self.signals.appendleft(dict(t=time.time(), side=cur["side"], symbol=s["symbol"], price=r.price))
                                 else:
-                                    self.event("Order rejected: " + str(None if r is None else (r.retcode, r.comment)))
+                                    self.reject(m, r)
             if os.path.exists("STOP.txt"):
                 self.event("STOP.txt found."); break
             self.stop_evt.wait(self.poll_s)
@@ -334,10 +348,10 @@ class BotRunner:
                                     if p.ticket not in tracked:
                                         tracked[p.ticket] = dict(side="buy" if d == 1 else "sell", entry=p.price_open,
                                                                  spr=round(tk.ask - tk.bid, 3))
-                                self.event(f"Opened {'buy' if d == 1 else 'sell'} #{len(pos) + 1} at {r.price}")
+                                self.rejects = 0; self.event(f"Opened {'buy' if d == 1 else 'sell'} #{len(pos) + 1} at {r.price}")
                                 self.signals.appendleft(dict(t=time.time(), side="buy" if d == 1 else "sell", symbol=s["symbol"], price=r.price))
                             else:
-                                self.event("Order rejected: " + str(None if r is None else (r.retcode, r.comment)))
+                                self.reject(m, r)
             if now - last_ui >= 0.5:
                 last_ui = now; a2 = m.account_info(); eq_now = float(getattr(a2, "equity", eq_now) or eq_now)
                 self.state.update(balance=getattr(a2, "balance", None), equity=getattr(a2, "equity", None),
