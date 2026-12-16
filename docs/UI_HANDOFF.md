@@ -44,3 +44,6 @@ from the API endpoints (/api/status, /api/account, /api/positions, /api/candles,
 - [ ] Notifications page
 - [ ] Profile page
 - [ ] Welcome banner + Quick Actions on Dashboard, light/dark toggle
+
+## Status (2026-12-16)
+Done and verified with screenshots on a fake MT5 (not yet on the real MT5): Dashboard (welcome banner, Quick Actions, watching card), AI Signals, Analytics (equity vs gold, win/loss donut, top pairs), Backtest (strategy/months/balance/lot, runs in background), Settings (General/Trading/Notifications/Security, Save Changes), Notifications (Mark All Read / Clear All), Profile (photo, Overview/Activity, reset), light/dark toggle, collapsible sidebar. Real numbers only; demo only; not financial advice.
