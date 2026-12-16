@@ -74,8 +74,11 @@ class BotRunner:
             self._mt5 = LockedMT5(self._mt5)
         return self._mt5
 
-    def event(self, msg: str) -> None:
-        self.events.appendleft(f"{time.strftime('%H:%M:%S', time.gmtime())} UTC  {msg}")
+    def event(self, msg: str, kind: str | None = None) -> None:
+        if kind is None:
+            kind = ("trade" if msg.startswith("Opened") else "result" if msg.startswith("Closed") else
+                    "alert" if msg.startswith(("ERROR", "Order rejected", "Daily", "Equity", "STOP.txt")) else "system")
+        self.events.appendleft(dict(t=time.time(), kind=kind, msg=msg))
 
     def trades(self) -> list[dict]:
         if not os.path.exists(self.log_path):

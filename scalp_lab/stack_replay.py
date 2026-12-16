@@ -12,22 +12,22 @@ BASE = dict(lot=0.01, sl=0.8, rr=3.0, max_stack=5, step_s=2.0, min_body=0.30, re
             basket_tp=0.0, basket_sl=0.0, disaster_sl=4.0)
 
 
-def replay_stack(t, bid, ask, p: dict) -> dict:
+def replay_stack(t, bid, ask, p: dict, detail: bool = False) -> dict:
     q = dict(BASE); q.update(p); cs = 100.0 * q["lot"]
     basket = q["basket_tp"] > 0 or q["basket_sl"] > 0
     stop_d = q["disaster_sl"] if basket else q["sl"]; tp = float("inf") if basket else q["sl"] * q["rr"]
-    pos: list = []; pend: list = []; pnls: list = []; reasons: list = []
+    pos: list = []; pend: list = []; pnls: list = []; reasons: list = []; times: list = []; sides: list = []; now_t = [0.0]
     cur_b = None; o = hi = lo = 0.0; used = 0; last_entry = -1e9; cool = -1e9; first_t = None; peak = 0.0; stacks = 0
 
     def close_all(i_ask, i_bid, why):
         nonlocal pos, first_t
         for x in pos:
             ex = i_bid if x[0] == 1 else i_ask
-            pnls.append(((ex - x[1]) if x[0] == 1 else (x[1] - ex)) * cs); reasons.append(why)
+            pnls.append(((ex - x[1]) if x[0] == 1 else (x[1] - ex)) * cs); reasons.append(why); times.append(now_t[0]); sides.append(x[0])
         pos = []; first_t = None
 
     for i in range(len(t)):
-        ti, b, a = t[i], bid[i], ask[i]; mid = (a + b) / 2; bk = int(ti // q["tf_s"])
+        ti, b, a = t[i], bid[i], ask[i]; now_t[0] = ti; mid = (a + b) / 2; bk = int(ti // q["tf_s"])
         if bk != cur_b:
             cur_b, o, hi, lo, used = bk, mid, mid, mid, 0
         hi = max(hi, mid); lo = min(lo, mid)
@@ -41,9 +41,9 @@ def replay_stack(t, bid, ask, p: dict) -> dict:
             for x in pos:
                 pr = (b - x[1]) if x[0] == 1 else (x[1] - a)
                 if pr <= -stop_d:
-                    pnls.append(-stop_d * cs); reasons.append("stop")
+                    pnls.append(-stop_d * cs); reasons.append("stop"); times.append(ti); sides.append(x[0])
                 elif pr >= tp:
-                    pnls.append(tp * cs); reasons.append("target")
+                    pnls.append(tp * cs); reasons.append("target"); times.append(ti); sides.append(x[0])
                 else:
                     keep.append(x)
             pos = keep
@@ -70,11 +70,14 @@ def replay_stack(t, bid, ask, p: dict) -> dict:
     if not len(x):
         return dict(trades=0)
     r = np.array(reasons); w = x[x > 0]; l = x[x < 0]
-    return dict(trades=len(x), stacks=stacks, win_pct=round(float((x > 0).mean()) * 100, 1), net=round(float(x.sum()), 2),
+    res = dict(trades=len(x), stacks=stacks, win_pct=round(float((x > 0).mean()) * 100, 1), net=round(float(x.sum()), 2),
                 avg=round(float(x.mean()), 3), avg_win=round(float(w.mean()), 2) if len(w) else 0.0,
                 avg_loss=round(float(l.mean()), 2) if len(l) else 0.0, stop_pct=round(float((r == "stop").mean()) * 100, 1),
                 lock_or_time_pct=round(float(np.isin(r, ["lock", "time", "basket target"]).mean()) * 100, 1),
                 basket_stop_pct=round(float((r == "basket stop").mean()) * 100, 1))
+    if detail:
+        res["series"] = [(float(a), int(b), float(c)) for a, b, c in zip(times, sides, pnls)]
+    return res
 
 
 def diagnose(t, bid, ask, min_body=0.30, tf_s=60, hold_s=90.0, delay=0.3, sl=0.8, rr=3.0):

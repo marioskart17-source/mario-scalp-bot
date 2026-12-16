@@ -38,8 +38,8 @@ def test_stack_mode_stacks_and_logs(tmp_path):
     t0 = time.time(); mx = 0
     while time.time() - t0 < 30 and len(r.trades()) < 12:
         for e in list(r.events):
-            if "Opened" in e and "#" in e:
-                mx = max(mx, int(e.split("#")[1].split()[0]))
+            if "Opened" in e["msg"] and "#" in e["msg"]:
+                mx = max(mx, int(e["msg"].split("#")[1].split()[0]))
         time.sleep(0.05)
     r.stop()
     assert r.state["error"] is None and not r.state["running"]
