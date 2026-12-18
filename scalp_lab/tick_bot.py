@@ -12,6 +12,7 @@ Safety: demo-account check, own magic number, hard SL+TP on every order, spread 
 max trades/day, daily loss cap, STOP.txt kill switch, lot capped at 0.05. There is NO live-account mode.
 """
 from __future__ import annotations
+from .mt5util import order_send as _ord
 import argparse, csv, os, time
 from collections import deque
 from dataclasses import dataclass
@@ -133,7 +134,7 @@ def live(p: Params) -> None:
                 continue
             tk = mt5.symbol_info_tick(p.symbol)
             typ = mt5.ORDER_TYPE_SELL if pos.type == 0 else mt5.ORDER_TYPE_BUY
-            mt5.order_send(request=dict(action=mt5.TRADE_ACTION_DEAL, symbol=p.symbol, volume=pos.volume, type=typ,
+            _ord(mt5, dict(action=mt5.TRADE_ACTION_DEAL, symbol=p.symbol, volume=pos.volume, type=typ,
                                 position=pos.ticket, price=tk.bid if pos.type == 0 else tk.ask, deviation=p.deviation,
                                 magic=MAGIC, comment="scalp_lab close", type_filling=fill))
         cur = cur and dict(cur, reason=reason)
@@ -167,7 +168,7 @@ def live(p: Params) -> None:
                 if s:
                     t_dec = time.time(); price = tk.ask if s == 1 else tk.bid
                     sl_d, tp_d = max(p.sl, min_d), max(p.tp, min_d)
-                    r = mt5.order_send(request=dict(action=mt5.TRADE_ACTION_DEAL, symbol=p.symbol, volume=p.lot,
+                    r = _ord(mt5, dict(action=mt5.TRADE_ACTION_DEAL, symbol=p.symbol, volume=p.lot,
                         type=mt5.ORDER_TYPE_BUY if s == 1 else mt5.ORDER_TYPE_SELL, price=price,
                         sl=round(price - s * sl_d, info.digits), tp=round(price + s * tp_d, info.digits),
                         deviation=p.deviation, magic=MAGIC, comment="scalp_lab", type_filling=fill))

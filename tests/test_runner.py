@@ -71,3 +71,20 @@ def test_basket_mode_validation_and_run(tmp_path):
     rows = r.trades()
     assert len(rows) >= 25
     assert any(x["close_reason"].startswith("basket") for x in rows)
+
+
+def test_order_send_styles():
+    from types import SimpleNamespace as NS
+    from scalp_lab import mt5util
+    class OnlyFields:
+        def order_send(self, **k):
+            return NS(retcode=10009 if k.get("symbol") == "XAUUSD" else 10013)
+    class RequestKw:
+        def order_send(self, *a, request=None):
+            if a or request is None: raise TypeError("Unnamed arguments not allowed")
+            return NS(retcode=10009)
+    class Positional:
+        def order_send(self, req): return NS(retcode=10009)
+    for m in (OnlyFields(), RequestKw(), Positional()):
+        mt5util._STYLE.clear()
+        assert mt5util.order_send(m, dict(symbol="XAUUSD")).retcode == 10009

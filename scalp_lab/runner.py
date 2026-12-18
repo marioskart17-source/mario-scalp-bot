@@ -1,5 +1,6 @@
 """Background runner for the candle bot, controlled by the dashboard. DEMO ONLY. Not financial advice."""
 from __future__ import annotations
+from .mt5util import order_send as _ord
 import csv, os, threading, time
 from collections import deque
 from .feed import LockedMT5
@@ -67,12 +68,15 @@ def _send(m, req: dict):
     r = None
     for f in order:
         q = dict(req); q["type_filling"] = f
-        r = m.order_send(request=q)
+        r = _ord(m, q)
         if r is not None and r.retcode not in (10013, 10030):
             LAST_REQ.update(q)
             return r
     try:
-        chk = m.order_check(request=dict(req))
+        try:
+            chk = m.order_check(request=dict(req))
+        except TypeError:
+            chk = m.order_check(**dict(req))
         LAST_REQ["check"] = f"{getattr(chk, 'retcode', None)} {getattr(chk, 'comment', '')}"
     except Exception as e:
         LAST_REQ["check"] = f"order_check failed: {e}"
@@ -185,7 +189,7 @@ class BotRunner:
         def close_ours(reason: str):
             for pos in ours():
                 tk = m.symbol_info_tick(s["symbol"])
-                m.order_send(request=dict(action=m.TRADE_ACTION_DEAL, symbol=s["symbol"], volume=pos.volume,
+                _ord(m, dict(action=m.TRADE_ACTION_DEAL, symbol=s["symbol"], volume=pos.volume,
                     type=m.ORDER_TYPE_SELL if pos.type == 0 else m.ORDER_TYPE_BUY, position=pos.ticket,
                     price=tk.bid if pos.type == 0 else tk.ask, deviation=20, magic=MAGIC,
                     comment="candle_bot close", type_filling=fill))
@@ -291,7 +295,7 @@ class BotRunner:
         def close_all(reason: str):
             for pos in ours():
                 tk = m.symbol_info_tick(s["symbol"])
-                m.order_send(request=dict(action=m.TRADE_ACTION_DEAL, symbol=s["symbol"], volume=pos.volume,
+                _ord(m, dict(action=m.TRADE_ACTION_DEAL, symbol=s["symbol"], volume=pos.volume,
                     type=m.ORDER_TYPE_SELL if pos.type == 0 else m.ORDER_TYPE_BUY, position=pos.ticket,
                     price=tk.bid if pos.type == 0 else tk.ask, deviation=20, magic=MAGIC,
                     comment="stack close", type_filling=fill))

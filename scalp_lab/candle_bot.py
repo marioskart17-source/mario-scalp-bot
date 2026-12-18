@@ -10,6 +10,7 @@ Run (Windows, from the mario-scalp-bot-main folder, MT5 open on the demo account
   python -m scalp_lab.candle_bot --tf M5 --lot 0.01 --sl 3 --tp 2
 """
 from __future__ import annotations
+from .mt5util import order_send as _ord
 import argparse, csv, os, time
 
 MAGIC = 770078
@@ -76,7 +77,7 @@ def main() -> None:
         nonlocal cur
         for pos in ours():
             tk = mt5.symbol_info_tick(a.symbol)
-            mt5.order_send(request=dict(action=mt5.TRADE_ACTION_DEAL, symbol=a.symbol, volume=pos.volume,
+            _ord(mt5, dict(action=mt5.TRADE_ACTION_DEAL, symbol=a.symbol, volume=pos.volume,
                 type=mt5.ORDER_TYPE_SELL if pos.type == 0 else mt5.ORDER_TYPE_BUY, position=pos.ticket,
                 price=tk.bid if pos.type == 0 else tk.ask, deviation=20, magic=MAGIC,
                 comment="candle_bot close", type_filling=fill))
@@ -114,7 +115,7 @@ def main() -> None:
                     s = signal_from_bar(o, c, a.min_body); tk = mt5.symbol_info_tick(a.symbol)
                     if s and tk and tk.ask - tk.bid <= a.max_spread:
                         px = tk.ask if s == 1 else tk.bid
-                        r = mt5.order_send(request=dict(action=mt5.TRADE_ACTION_DEAL, symbol=a.symbol, volume=a.lot,
+                        r = _ord(mt5, dict(action=mt5.TRADE_ACTION_DEAL, symbol=a.symbol, volume=a.lot,
                             type=mt5.ORDER_TYPE_BUY if s == 1 else mt5.ORDER_TYPE_SELL, price=px,
                             sl=round(px - s * max(a.sl, min_d), info.digits), tp=round(px + s * max(a.tp, min_d), info.digits),
                             deviation=20, magic=MAGIC, comment="candle_bot", type_filling=fill))
