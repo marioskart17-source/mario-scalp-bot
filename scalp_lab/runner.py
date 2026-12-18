@@ -57,6 +57,28 @@ def compute_stats(trades: list[dict]) -> dict:
                 worst=round(min(p), 2), max_drawdown=round(dd, 2), curve=curve[-300:])
 
 
+LAST_REQ: dict = {}
+
+
+def _send(m, req: dict):
+    """order_send(request=...) that tries every filling mode when MT5 answers 10013/10030 (Invalid request / unsupported filling)."""
+    LAST_REQ.clear(); LAST_REQ.update(req)
+    order = [req.get("type_filling")] + [f for f in (m.ORDER_FILLING_IOC, m.ORDER_FILLING_FOK, m.ORDER_FILLING_RETURN) if f != req.get("type_filling")]
+    r = None
+    for f in order:
+        q = dict(req); q["type_filling"] = f
+        r = m.order_send(request=q)
+        if r is not None and r.retcode not in (10013, 10030):
+            LAST_REQ.update(q)
+            return r
+    try:
+        chk = m.order_check(request=dict(req))
+        LAST_REQ["check"] = f"{getattr(chk, 'retcode', None)} {getattr(chk, 'comment', '')}"
+    except Exception as e:
+        LAST_REQ["check"] = f"order_check failed: {e}"
+    return r
+
+
 class BotRunner:
     def __init__(self, mt5=None, log_path: str = "results/candle_bot_trades.csv", poll_s: float = 0.5):
         self._mt5 = mt5; self.log_path = log_path; self.poll_s = poll_s
@@ -80,6 +102,9 @@ class BotRunner:
             why = f"MT5 gave no answer ({m.last_error()}). Check that the green Algo Trading button is ON in MT5, the terminal is open and logged in, and the gold symbol is in Market Watch."
         else:
             why = f"{r.retcode} {r.comment}"
+            q = LAST_REQ
+            if q:
+                why += f" | sent: {q.get('type')} vol {q.get('volume')} price {q.get('price')} sl {q.get('sl')} tp {q.get('tp')} | MT5 check: {q.get('check')}"
             if r.retcode == 10027:
                 why += " (Algo Trading is switched off in MT5: click the Algo Trading button so it turns green)"
         self.rejects = getattr(self, "rejects", 0) + 1
@@ -207,7 +232,7 @@ class BotRunner:
                             sig = signal_from_bar(o, c, s["min_body"]); tk = m.symbol_info_tick(s["symbol"])
                             if sig and tk and tk.ask - tk.bid <= s["max_spread"]:
                                 px = tk.ask if sig == 1 else tk.bid
-                                r = m.order_send(request=dict(action=m.TRADE_ACTION_DEAL, symbol=s["symbol"], volume=s["lot"],
+                                r = _send(m, dict(action=m.TRADE_ACTION_DEAL, symbol=s["symbol"], volume=s["lot"],
                                     type=m.ORDER_TYPE_BUY if sig == 1 else m.ORDER_TYPE_SELL, price=px,
                                     sl=round(px - sig * max(s["sl"], min_d), info.digits),
                                     tp=round(px + sig * max(s["tp"], min_d), info.digits),
@@ -338,7 +363,7 @@ class BotRunner:
                         d = 1 if body >= s["min_body"] else -1 if body <= -s["min_body"] else 0
                         if d and side in (0, d):
                             px = tk.ask if d == 1 else tk.bid
-                            r = m.order_send(request=dict(action=m.TRADE_ACTION_DEAL, symbol=s["symbol"], volume=s["lot"],
+                            r = _send(m, dict(action=m.TRADE_ACTION_DEAL, symbol=s["symbol"], volume=s["lot"],
                                 type=m.ORDER_TYPE_BUY if d == 1 else m.ORDER_TYPE_SELL, price=px,
                                 sl=round(px - d * sl_d, info.digits), tp=round(px + d * tp_d, info.digits) if tp_d else 0.0,
                                 deviation=20, magic=MAGIC, comment="stack", type_filling=fill))
