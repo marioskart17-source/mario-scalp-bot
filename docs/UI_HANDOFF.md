@@ -47,3 +47,9 @@ from the API endpoints (/api/status, /api/account, /api/positions, /api/candles,
 
 ## Status (2026-12-16)
 Done and verified with screenshots on a fake MT5 (not yet on the real MT5): Dashboard (welcome banner, Quick Actions, watching card), AI Signals, Analytics (equity vs gold, win/loss donut, top pairs), Backtest (strategy/months/balance/lot, runs in background), Settings (General/Trading/Notifications/Security, Save Changes), Notifications (Mark All Read / Clear All), Profile (photo, Overview/Activity, reset), light/dark toggle, collapsible sidebar. Real numbers only; demo only; not financial advice.
+
+## Smarter-bot work (2026-12-18)
+- `scalp_lab/trend.py`: slow H1/H4 gold breakout test (run `python -m scalp_lab.trend`). Survived costs in 2024-26 but roughly equals buy-and-hold with 50-70% drawdowns at 0.01 lot on $1000. Not proof of an edge.
+- `scalp_lab/shadow.py`: Shadow Lab (10 filtered stacker variants on live ticks, no orders). Leaderboard on the Backtest page. CLI: `python -m scalp_lab.shadow --ticks data/ticks_XAUUSD.csv`.
+- Entry filters in `stack_replay.py`: min_vol/vol_win, hours, spread_mult.
+- order_send must be called as `order_send(request=...)` (newer MetaTrader5 package). NEVER paste placeholder text into source files.

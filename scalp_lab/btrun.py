@@ -10,6 +10,8 @@ STRATS = {
     "pullback": ("Pullback in trend (gold 15m history)", "ohlc", dict(kind="pullback")),
     "fade_spike": ("Spike fade (gold 15m history)", "ohlc", dict(kind="spike", mult=2.0, mode="fade")),
     "follow_spike": ("Spike follow (gold 15m history)", "ohlc", dict(kind="spike", mult=2.0, mode="follow")),
+    "trend_h1": ("Trend breakout 40/20, long+short (gold 1h, from 15m data)", "trend", dict(rule="1h", n_in=40, n_out=20)),
+    "trend_h4": ("Trend breakout 40/20, long-only (gold 4h, from 15m data)", "trend", dict(rule="4h", n_in=40, n_out=20, long_only=True)),
     "stack_careful": ("Tick stacker, careful (recorded ticks)", "ticks", {}),
     "stack_video": ("Tick stacker, video-style (recorded ticks)", "ticks",
                     dict(lot=0.02, max_stack=10, step_s=0.5, basket_tp=4.0, basket_sl=10.0, disaster_sl=4.0, max_hold_s=120)),
@@ -47,6 +49,20 @@ def run(key: str, months: int, initial: float, lot: float, data_dir: str = "data
         return _summary(list(tr["exit_time"].astype(str)), list(tr["side"]), pnl, initial, label,
                         f"{len(df):,} gold 15m bars ({df['timestamp'].iloc[0].date()} to {df['timestamp'].iloc[-1].date()}), "
                         f"take profit $4, stop $8, max hold 16 bars, spread/slippage/swap included, {lot} lots. Past data, not financial advice.")
+    if kind == "trend":
+        from .data import load_ohlc
+        from .trend import donchian, resample
+        path = os.path.join(data_dir, "XAUUSD_M15.csv")
+        if not os.path.exists(path):
+            raise FileNotFoundError("data/XAUUSD_M15.csv not found. Export gold M15 bars from MT5 and convert them with convert_mt5_csv.py.")
+        df = load_ohlc(path)
+        if months:
+            df = df[df["timestamp"] >= df["timestamp"].iloc[-1] - pd.Timedelta(days=30.4 * months)].reset_index(drop=True)
+        tr = donchian(resample(df, params["rule"]), params["n_in"], params["n_out"], params.get("long_only", False))
+        pnl = tr["pnl"].to_numpy() * 100 * lot
+        return _summary([str(x) for x in tr["exit"]], list(tr["side"]), pnl, initial, label,
+                        f"{len(df):,} gold 15m bars rebuilt as {params['rule']} bars. Enters next bar open, exits when price breaks the shorter channel; "
+                        f"spread, slippage and swap charged, {lot} lots. Gold rose strongly in 2024-25, so compare with simply holding gold. Past data, not financial advice.")
     from .stack_replay import load, replay_stack
     path = os.path.join(data_dir, "ticks_XAUUSD.csv")
     if not os.path.exists(path):

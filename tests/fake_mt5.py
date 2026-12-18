@@ -63,7 +63,10 @@ class FakeMT5:
         profit = (ex - p["entry"]) * d * p["vol"] * 100; self.balance += profit
         self.deals[p["ticket"]] = [NS(profit=profit, commission=0.0, swap=0.0)]; self.positions.remove(p)
 
-    def order_send(self, req):
+    def order_send(self, *unnamed, request=None):
+        if unnamed or request is None:
+            raise TypeError("Unnamed arguments not allowed")  # like the newer MetaTrader5 package
+        req = request
         bid, ask = self.px - 0.075, self.px + 0.075
         if "position" in req:
             for p in list(self.positions):

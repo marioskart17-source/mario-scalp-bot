@@ -201,6 +201,9 @@ pre{white-space:pre-wrap;font:12.5px/1.6 ui-monospace,Consolas,monospace;color:v
   <div class="card"><div class="form"><div><label>Strategy</label><select id="bt-strat"></select></div><div><label>Months of history</label><select id="bt-months"><option value="1">1</option><option value="3">3</option><option value="6" selected>6</option><option value="12">12</option><option value="0">All</option></select></div><div><label>Initial balance ($)</label><input id="bt-init" type="number" value="1000" min="100"></div><div><label>Lot size</label><input id="bt-lot" type="number" value="0.01" step="0.01" min="0.01" max="1"></div></div>
    <div style="display:flex;gap:12px;align-items:center;margin-top:14px"><button class="btn" id="bt-run" style="font-size:16px;padding:12px 22px">Run Backtest</button><span class="mute" id="bt-msg"></span></div></div>
   <div id="bt-out" style="margin-top:16px"></div>
+  <div class="card" style="margin-top:16px"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><h3 style="flex:1">Shadow Lab leaderboard</h3><span class="mute" id="sh-st"></span><button class="btn" id="sh-btn">Start Shadow Lab</button></div>
+   <p class="mute" style="margin:6px 0 12px">Runs 10 versions of the stacker on live gold ticks <b>without placing any orders</b>. A version only gets PASS with 100+ trades, a profit on most days and in both halves. Needs MT5 open on the demo account. Let it run for days.</p>
+   <div style="overflow:auto"><table><thead><tr><th>Version</th><th>Trades</th><th>Net</th><th>$ / trade</th><th>Win</th><th>Days +</th><th>Half 1</th><th>Half 2</th><th>Verdict</th></tr></thead><tbody id="sh-rows"><tr><td colspan="9" class="mute">Not started.</td></tr></tbody></table></div></div>
   <div class="card" style="margin-top:16px"><h3>Saved replay report</h3><p class="mute">Created by <b>run_replay.bat</b> on your recorded ticks.</p><pre id="bt">Loading...</pre></div></section>
 
  <!-- SETTINGS -->
@@ -264,7 +267,7 @@ const pinfo=()=>PAIRS.find(p=>p[0]===S.pair), dec=()=>pinfo()[4];
 async function api(path,body){try{const r=await fetch(path,{method:body?'POST':'GET',headers:{'X-Scalp':'1','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});return await r.json()}catch(e){return {error:String(e)}}}
 /* ---------- navigation ---------- */
 function show(v){S.view=v;document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));document.querySelectorAll('.nav').forEach(x=>x.classList.toggle('active',x.dataset.v===v));location.hash=v;
- if(v==='backtest'){api('/api/report').then(r=>$('bt').textContent=r.text||'No report yet. Run run_replay.bat first.');btLoad()}if(v==='analytics')loadBench();draw()}
+ if(v==='backtest'){api('/api/report').then(r=>$('bt').textContent=r.text||'No report yet. Run run_replay.bat first.');btLoad();shLoad()}if(v==='analytics')loadBench();draw()}
 document.querySelectorAll('.nav').forEach(b=>b.onclick=()=>show(b.dataset.v));
 $('in-btn').onclick=()=>show('signals');$('ot-all').onclick=()=>{S.showAllOT=!S.showAllOT;renderOpen()};$('rs-all').onclick=()=>show('signals');$('bell').onclick=()=>show('notifications');
 /* ---------- chart controls ---------- */
@@ -430,6 +433,14 @@ $('avatar').onclick=()=>show('profile');
 $('pf-photo').onclick=()=>$('pf-file').click();
 $('pf-file').onchange=e=>{const f=e.target.files[0];if(!f)return;const im=new Image(),u=URL.createObjectURL(f);im.onload=()=>{const c=document.createElement('canvas');c.width=c.height=128;const x=c.getContext('2d'),m=Math.min(im.width,im.height);x.drawImage(im,(im.width-m)/2,(im.height-m)/2,m,m,0,0,128,128);savePrefs({photo:c.toDataURL('image/jpeg',.8)}).then(applyPrefs);URL.revokeObjectURL(u)};im.src=u};
 $('pf-reset').onclick=()=>{if(S.status&&S.status.state.running){alert('Stop the bot first.');return}preset('p1');savePrefs({},settings());$('st-msg').textContent='Reset to the careful preset.'};
+
+/* shadow lab */
+let shTimer=null;
+async function shLoad(){const r=await api('/api/shadow');if(r.error&&!r.board)return;S.sh=r;const run=r.running;$('sh-btn').textContent=run?'Stop Shadow Lab':'Start Shadow Lab';
+ $('sh-st').textContent=r.error?r.error:(run?`Recording: ${fmt(r.ticks,0)} ticks, ${r.hours} h${r.calculating?' (updating table...)':''}`:'Stopped');
+ const b=r.board||{rows:[]};$('sh-rows').innerHTML=b.rows.length?b.rows.map(x=>`<tr><td>${x.name}</td><td>${x.trades}</td><td class="${x.net>=0?'up':'down'}">${money(x.net,true)}</td><td>${fmt(x.per_trade,3)}</td><td>${x.win_pct}%</td><td>${x.pos_days}/${x.days}</td><td class="${x.half1>=0?'up':'down'}">${money(x.half1,true)}</td><td class="${x.half2>=0?'up':'down'}">${money(x.half2,true)}</td><td><b class="${x.verdict.startsWith('PASS')?'up':x.verdict==='FAIL'?'down':'mute'}">${x.verdict}</b></td></tr>`).join(''):'<tr><td colspan="9" class="mute">'+(run?'Collecting ticks. The first table appears after a few minutes.':'Not started.')+'</td></tr>'}
+$('sh-btn').onclick=async()=>{const run=S.sh&&S.sh.running;await api(run?'/api/shadow/stop':'/api/shadow/start',{});setTimeout(shLoad,800)};
+setInterval(()=>{if(S.view==='backtest')shLoad()},5000);
 loadPrefs();
 const h=location.hash.slice(1);if(h&&document.getElementById('v-'+h))show(h);
 </script></body></html>

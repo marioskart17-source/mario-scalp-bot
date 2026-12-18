@@ -10,6 +10,7 @@ from . import prefs as prefs_mod
 from .btrun import STRATS, Job
 from .feed import Feed
 from .runner import BotRunner, clean_settings
+from .shadow import ShadowLab, VARIANTS
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "index.html")
 
@@ -18,6 +19,7 @@ def make_handler(runner: BotRunner, port: int, feed: Feed | None = None):
     allowed = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
     feed = feed or Feed(runner)
     job = Job(on_done=lambda m: runner.event(m, 'backtest'))
+    shadow = ShadowLab(runner.mt5)
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a): pass
@@ -48,6 +50,8 @@ def make_handler(runner: BotRunner, port: int, feed: Feed | None = None):
                 self._json(prefs_mod.load())
             elif u.path == "/api/backtest":
                 self._json(dict(job.state, strategies={k: v[0] for k, v in STRATS.items()}))
+            elif u.path == "/api/shadow":
+                self._json(dict(shadow.status(), variants=list(VARIANTS)))
             elif u.path == "/api/report":
                 p = os.path.join("results", "replay_report.txt")
                 self._json(dict(text=open(p, encoding="utf-8", errors="replace").read()[:30000] if os.path.exists(p) else ""))
@@ -71,6 +75,10 @@ def make_handler(runner: BotRunner, port: int, feed: Feed | None = None):
                 elif self.path == "/api/backtest/run":
                     job.start(str(body.get("strategy", "")), int(body.get("months", 6)), float(body.get("initial", 10000)),
                               float(body.get("lot", 0.01)))
+                elif self.path == "/api/shadow/start":
+                    shadow.start()
+                elif self.path == "/api/shadow/stop":
+                    shadow.stop()
                 elif self.path == "/api/prefs":
                     bot = clean_settings(body["bot"]) if isinstance(body.get("bot"), dict) else None
                     prefs_mod.save(bot, body.get("ui") if isinstance(body.get("ui"), dict) else None)

@@ -9,12 +9,19 @@ import pandas as pd
 
 BASE = dict(lot=0.01, sl=0.8, rr=3.0, max_stack=5, step_s=2.0, min_body=0.30, reverse=0.30, lock_r=1.0,
             max_hold_s=90.0, cooldown_s=10.0, tf_s=60, delay=0.3, near=0.0, no_flip=False, max_spread=0.40,
-            basket_tp=0.0, basket_sl=0.0, disaster_sl=4.0)
+            basket_tp=0.0, basket_sl=0.0, disaster_sl=4.0,
+            min_vol=0.0, vol_win=10, hours=None, spread_mult=0.0)
 
 
 def replay_stack(t, bid, ask, p: dict, detail: bool = False) -> dict:
     q = dict(BASE); q.update(p); cs = 100.0 * q["lot"]
     basket = q["basket_tp"] > 0 or q["basket_sl"] > 0
+    ok_vol = None                                   # entry filters: volatility over the last vol_win seconds, allowed UTC hours, spread
+    if q["min_vol"] > 0 and len(t):
+        ms = pd.Series((np.asarray(ask) + np.asarray(bid)) / 2, index=pd.to_datetime(np.asarray(t), unit="s"))
+        rg = (ms.rolling(f"{int(q['vol_win'])}s").max() - ms.rolling(f"{int(q['vol_win'])}s").min()).to_numpy()
+        ok_vol = rg >= q["min_vol"]
+    hrs = None if q["hours"] is None else set(int(h) for h in q["hours"])
     stop_d = q["disaster_sl"] if basket else q["sl"]; tp = float("inf") if basket else q["sl"] * q["rr"]
     pos: list = []; pend: list = []; pnls: list = []; reasons: list = []; times: list = []; sides: list = []; now_t = [0.0]
     cur_b = None; o = hi = lo = 0.0; used = 0; last_entry = -1e9; cool = -1e9; first_t = None; peak = 0.0; stacks = 0
@@ -61,7 +68,9 @@ def replay_stack(t, bid, ask, p: dict, detail: bool = False) -> dict:
             elif ti - first_t >= q["max_hold_s"]:
                 close_all(a, b, "time"); stacks += 1; cool = ti + q["cooldown_s"]
         side = pos[0][0] if pos else 0
-        if ti >= cool and ti - last_entry >= q["step_s"] and len(pos) + len(pend) < q["max_stack"] and a - b <= q["max_spread"]:
+        if ti >= cool and ti - last_entry >= q["step_s"] and len(pos) + len(pend) < q["max_stack"] and a - b <= q["max_spread"] \
+                and (ok_vol is None or ok_vol[i]) and (hrs is None or int(ti // 3600) % 24 in hrs) \
+                and (q["spread_mult"] <= 0 or q["min_vol"] <= 0 or q["min_vol"] >= q["spread_mult"] * (a - b)):
             body = mid - o; d = 1 if body >= q["min_body"] else -1 if body <= -q["min_body"] else 0
             if d and side in (0, d) and not (q["no_flip"] and used and used != d):
                 if q["near"] <= 0 or ((hi - mid) <= q["near"] if d == 1 else (mid - lo) <= q["near"]):
