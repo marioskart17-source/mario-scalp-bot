@@ -44,20 +44,24 @@ def _read(path: str) -> pd.DataFrame:
         enc = "utf-8"
     first = head.decode(enc if enc != "utf-16" else "utf-16", errors="ignore").splitlines()[0] if head else ""
     sep = "\t" if "\t" in first else ";" if first.count(";") > first.count(",") else ","
-    if re.match(r"^\d{12}[,;\t]", first.strip()):
-        # Headerless export: 202609072030,441220000,441251000,441125000,441132000,42,0  (yyyymmddhhmm, prices x 100000)
-        df = pd.read_csv(path, sep=sep, encoding=enc, header=None, usecols=range(5), names=["time", "open", "high", "low", "close"], dtype=str)
-        df["time"] = pd.to_datetime(df["time"], format="%Y%m%d%H%M").dt.strftime("%Y-%m-%d %H:%M:%S")
+    df = pd.read_csv(path, sep=sep, encoding=enc, engine="c", index_col=False)
+    cols = [str(c).strip() for c in df.columns]
+    if len(cols) >= 5 and all(re.fullmatch(r"-?\d+(\.\d+)?", c) for c in cols):
+        # No header row: pandas used the first DATA row as column names (e.g. 202609072030,441220000,441251000,441125000,441132000,42,0).
+        df = pd.read_csv(path, sep=sep, encoding=enc, header=None, index_col=False, usecols=range(5), names=["time", "open", "high", "low", "close"], dtype=str)
+        t = df["time"].str.strip()
+        df["time"] = (pd.to_datetime(t, format="%Y%m%d%H%M", errors="coerce") if t.str.fullmatch(r"\d{12}").mean() > 0.9
+                      else pd.to_datetime(t, errors="coerce")).dt.strftime("%Y-%m-%d %H:%M:%S")
         for c in ("open", "high", "low", "close"):
             df[c] = pd.to_numeric(df[c], errors="coerce")
-        for scale in (1e5, 1e4, 1e3, 1e2, 1.0):                      # pick the scale that gives a sensible price
-            if 0.1 < df["close"].median() / scale < 100000:
-                break
+        scale = 1.0
+        for sc in (1e5, 1e4, 1e3, 1e2, 1.0):                         # pick the scale that gives a sensible price
+            if 0.1 < df["close"].median() / sc < 100000:
+                scale = sc; break
         for c in ("open", "high", "low", "close"):
             df[c] = df[c] / scale
         print(f"Headerless file detected: {len(df):,} rows, prices divided by {scale:g}.")
-        return df
-    df = pd.read_csv(path, sep=sep, encoding=enc, engine="c")
+        return df.dropna(subset=["time"])
     df.columns = [re.sub(r"[^a-z0-9]+", "", str(c).lower()) for c in df.columns]
     return df
 
