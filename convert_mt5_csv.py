@@ -33,7 +33,18 @@ import pandas as pd
 
 
 def _read(path: str) -> pd.DataFrame:
-    df = pd.read_csv(path, sep=None, engine="python")
+    """MT5 exports are tab separated and are often UTF-16 (or UTF-8 with a BOM). Detect that instead of guessing."""
+    with open(path, "rb") as fh:
+        head = fh.read(4096)
+    if head.startswith((b"\xff\xfe", b"\xfe\xff")):
+        enc = "utf-16"
+    elif head.startswith(b"\xef\xbb\xbf"):
+        enc = "utf-8-sig"
+    else:
+        enc = "utf-8"
+    first = head.decode(enc if enc != "utf-16" else "utf-16", errors="ignore").splitlines()[0] if head else ""
+    sep = "\t" if "\t" in first else ";" if first.count(";") > first.count(",") else ","
+    df = pd.read_csv(path, sep=sep, encoding=enc, engine="c")
     df.columns = [re.sub(r"[^a-z0-9]+", "", str(c).lower()) for c in df.columns]
     return df
 
