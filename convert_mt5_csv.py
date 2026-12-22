@@ -46,7 +46,7 @@ def _read(path: str) -> pd.DataFrame:
     sep = "\t" if "\t" in first else ";" if first.count(";") > first.count(",") else ","
     df = pd.read_csv(path, sep=sep, encoding=enc, engine="c", index_col=False)
     cols = [str(c).strip() for c in df.columns]
-    if len(cols) >= 5 and all(re.fullmatch(r"-?\d+(\.\d+)?", c) for c in cols):
+    if len(cols) >= 5 and all(re.fullmatch(r"-?\d+(\.\d+)?", c) for c in cols[:5]):
         # No header row: pandas used the first DATA row as column names (e.g. 202609072030,441220000,441251000,441125000,441132000,42,0).
         df = pd.read_csv(path, sep=sep, encoding=enc, header=None, index_col=False, usecols=range(5), names=["time", "open", "high", "low", "close"], dtype=str)
         t = df["time"].str.strip()
