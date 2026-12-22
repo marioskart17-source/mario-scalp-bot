@@ -213,10 +213,11 @@ pre{white-space:pre-wrap;font:12.5px/1.6 ui-monospace,Consolas,monospace;color:v
    <div class="tgl"><div><b>Risk Management</b><div class="mute">Show the worst-case risk line before you start. The hard caps stay on either way.</div></div><label class="sw"><input type="checkbox" id="t-risk"><i></i></label></div>
    <div class="tgl"><div><b>Sound</b><div class="mute">Short beep when a trade closes.</div></div><label class="sw"><input type="checkbox" id="t-sound"><i></i></label></div></div>
   <div class="card st-pane" id="st-trading" style="display:none"><div class="tgl" style="border:0"><div><b>Auto Trading</b><div class="mute">Starts or stops the bot on your DEMO account.</div></div><label class="sw"><input type="checkbox" id="t-auto"><i></i></label></div>
-  <div style="display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 12px"><span class="mute" style="align-self:center">Presets:</span><button class="btn ghost" id="p1">Careful (5 x 0.01)</button><button class="btn amber" id="p2">Video-style (10 x 0.02, basket)</button></div>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 12px"><span class="mute" style="align-self:center">Presets:</span><button class="btn ghost" id="p1">Careful (5 x 0.01)</button><button class="btn ghost" id="p3">Candle-hold (M15, your idea)</button><button class="btn amber" id="p2">Video-style (10 x 0.02, basket)</button></div>
   <div class="form" id="settings">
-   <div><label>Mode</label><select id="mode"><option value="stack" selected>Tick stacker</option><option value="candle">Candle</option></select></div>
+   <div><label>Mode</label><select id="mode"><option value="stack" selected>Tick stacker</option><option value="candle">Candle</option><option value="barhold">Candle-hold (enter after a move, exit at candle close)</option></select></div>
    <div><label>Candle colour timeframe</label><select id="tf"><option selected>M1</option><option>M5</option><option>M15</option></select></div>
+   <div><label>Candle-hold: enter after a move of ($/oz)</label><input id="trigger" type="number" step="0.1" min="0.3" max="30" value="2"></div>
    <div><label>Lot per position</label><input id="lot" type="number" step="0.01" min="0.01" max="0.05" value="0.01"></div>
    <div><label>Stop loss ($/oz)</label><input id="sl" type="number" step="0.1" min="0.5" value="0.8"></div>
    <div><label>Reward : risk</label><select id="rr"><option value="3" selected>1 : 3</option><option value="4">1 : 4</option><option value="5">1 : 5</option></select></div>
@@ -384,14 +385,15 @@ function renderStatus(){const s=S.status;if(!s)return;const st=s.state,run=st.ru
  $('pulse').className='pulse'+(run?'':' off');$('watch-t').textContent=run?'AI is watching the market':'Bot is idle';$('watch-s').textContent=run?(st.halted?'Halted: '+st.halted:'Trading on your demo account'):'Press Start bot to begin'}
 function draw(){renderKPIs();renderChart();renderOpen();renderSignals();renderPerf();renderViews();renderStatus()}
 /* ---------- settings / start / stop ---------- */
-const IDS=['mode','tf','lot','sl','rr','max_stack','reverse','max_hold_s','max_daily_loss','tp','max_hold','basket_tp','basket_sl','disaster_sl','step_s','equity_stop_pct'];
-const PRE={p1:{mode:'stack',tf:'M1',lot:0.01,sl:0.8,rr:3,max_stack:5,reverse:0.3,max_hold_s:90,max_daily_loss:20,basket_tp:0,basket_sl:0,disaster_sl:0,step_s:2,equity_stop_pct:15},p2:{mode:'stack',tf:'M1',lot:0.02,sl:0.8,rr:3,max_stack:10,reverse:0.3,max_hold_s:120,max_daily_loss:30,basket_tp:4,basket_sl:10,disaster_sl:4,step_s:0.5,equity_stop_pct:15}};
+const IDS=['mode','trigger','tf','lot','sl','rr','max_stack','reverse','max_hold_s','max_daily_loss','tp','max_hold','basket_tp','basket_sl','disaster_sl','step_s','equity_stop_pct'];
+const PRE={p3:{mode:'barhold',tf:'M15',lot:0.01,sl:6,trigger:2,rr:3,max_stack:1,reverse:0.3,max_hold_s:90,max_daily_loss:20,basket_tp:0,basket_sl:0,disaster_sl:0,step_s:2,equity_stop_pct:15},p1:{mode:'stack',tf:'M1',lot:0.01,sl:0.8,rr:3,max_stack:5,reverse:0.3,max_hold_s:90,max_daily_loss:20,basket_tp:0,basket_sl:0,disaster_sl:0,step_s:2,equity_stop_pct:15},p2:{mode:'stack',tf:'M1',lot:0.02,sl:0.8,rr:3,max_stack:10,reverse:0.3,max_hold_s:120,max_daily_loss:30,basket_tp:4,basket_sl:10,disaster_sl:4,step_s:0.5,equity_stop_pct:15}};
 function settings(){const o={};IDS.forEach(k=>{const e=$(k);o[k]=(e.type==='number'||k==='rr')?+e.value:e.value});return o}
 function riskline(){const l=+$('lot').value,sl=+$('sl').value,n=+$('max_stack').value,rr=+$('rr').value,bs=+$('basket_sl').value,bt=+$('basket_tp').value;let t;
- if(bs>0)t=`Basket mode: up to ${n} positions x ${l} lots (${(n*l).toFixed(2)} lots total). The whole basket closes at +$${bt} or -$${bs} (plus spread and slippage). Daily loss cap $${$('max_daily_loss').value}, equity stop ${$('equity_stop_pct').value}%.`;
+ if($('mode').value==='barhold')t=`Candle-hold: one position of ${l} lots per candle. Enters only after price has moved $${$('trigger').value} from the candle open, leaves just before the candle closes. Safety stop $${sl} (worst case about $${(sl*l*100).toFixed(2)} plus spread per trade). Daily loss cap $${$('max_daily_loss').value}.`;
+ else if(bs>0)t=`Basket mode: up to ${n} positions x ${l} lots (${(n*l).toFixed(2)} lots total). The whole basket closes at +$${bt} or -$${bs} (plus spread and slippage). Daily loss cap $${$('max_daily_loss').value}, equity stop ${$('equity_stop_pct').value}%.`;
  else{const r=n*sl*l*100;t=`A full stack of ${n} positions risks about $${r.toFixed(2)} if every stop is hit (plus spread) and aims for about $${(r*rr).toFixed(2)} (1:${rr}). Daily loss cap $${$('max_daily_loss').value}.`}$('riskline').textContent=t}
 function preset(k){for(const f in PRE[k])$(f).value=PRE[k][f];riskline()}
-$('p1').onclick=()=>preset('p1');$('p2').onclick=()=>preset('p2');IDS.forEach(k=>$(k).addEventListener('input',riskline));
+$('p3').onclick=()=>preset('p3');$('p1').onclick=()=>preset('p1');$('p2').onclick=()=>preset('p2');IDS.forEach(k=>$(k).addEventListener('input',riskline));
 async function startBot(){const r=await api('/api/start',settings());if(r.error)alert(r.error);poll()}
 async function stopBot(){await api('/api/stop',{});poll()}
 $('runbtn').onclick=()=>S.status&&S.status.state.running?stopBot():startBot();$('s-start').onclick=startBot;$('s-stop').onclick=stopBot;

@@ -10,6 +10,7 @@ STRATS = {
     "pullback": ("Pullback in trend (gold 15m history)", "ohlc", dict(kind="pullback")),
     "fade_spike": ("Spike fade (gold 15m history)", "ohlc", dict(kind="spike", mult=2.0, mode="fade")),
     "follow_spike": ("Spike follow (gold 15m history)", "ohlc", dict(kind="spike", mult=2.0, mode="follow")),
+    "barhold_m15": ("Candle-hold M15: enter after a $2 move, exit at candle close (needs 1-minute data)", "barhold", dict(tf=15, trigger=2.0)),
     "trend_h1": ("Trend breakout 40/20, long+short (gold 1h, from 15m data)", "trend", dict(rule="1h", n_in=40, n_out=20)),
     "trend_h4": ("Trend breakout 40/20, long-only (gold 4h, from 15m data)", "trend", dict(rule="4h", n_in=40, n_out=20, long_only=True)),
     "stack_careful": ("Tick stacker, careful (recorded ticks)", "ticks", {}),
@@ -49,6 +50,20 @@ def run(key: str, months: int, initial: float, lot: float, data_dir: str = "data
         return _summary(list(tr["exit_time"].astype(str)), list(tr["side"]), pnl, initial, label,
                         f"{len(df):,} gold 15m bars ({df['timestamp'].iloc[0].date()} to {df['timestamp'].iloc[-1].date()}), "
                         f"take profit $4, stop $8, max hold 16 bars, spread/slippage/swap included, {lot} lots. Past data, not financial advice.")
+    if kind == "barhold":
+        from .data import load_ohlc
+        from .barhold_test import run as bh_run
+        path = os.path.join(data_dir, "XAUUSD_M1.csv")
+        if not os.path.exists(path):
+            raise FileNotFoundError("data/XAUUSD_M1.csv not found. Export gold M1 bars from MT5 and convert them with convert_mt5_csv.py.")
+        df = load_ohlc(path)
+        if months:
+            df = df[df["timestamp"] >= df["timestamp"].iloc[-1] - pd.Timedelta(days=30.4 * months)].reset_index(drop=True)
+        tr = bh_run(df, params["tf"], params["trigger"])
+        pnl = tr["pnl"].to_numpy() * 100 * lot
+        return _summary([str(x) for x in tr["time"]], list(tr["side"]), pnl, initial, label,
+                        f"{len(df):,} one-minute gold bars. Enters after a ${params['trigger']} move into the candle, exits at the candle close, "
+                        f"$6 safety stop, spread and slippage charged. Past data, not financial advice.")
     if kind == "trend":
         from .data import load_ohlc
         from .trend import donchian, resample

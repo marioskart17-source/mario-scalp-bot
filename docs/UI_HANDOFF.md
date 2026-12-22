@@ -53,3 +53,7 @@ Done and verified with screenshots on a fake MT5 (not yet on the real MT5): Dash
 - `scalp_lab/shadow.py`: Shadow Lab (10 filtered stacker variants on live ticks, no orders). Leaderboard on the Backtest page. CLI: `python -m scalp_lab.shadow --ticks data/ticks_XAUUSD.csv`.
 - Entry filters in `stack_replay.py`: min_vol/vol_win, hours, spread_mult.
 - order_send must be called as `order_send(request=...)` (newer MetaTrader5 package). NEVER paste placeholder text into source files.
+
+## Candle-hold mode (2026-12-22)
+Owner's idea: enter only after price has moved $X from the current candle's open, hold to just before the candle closes, wide safety stop only.
+Mode `barhold` in runner.py; honest 1-minute test in `scalp_lab/barhold_test.py` (needs data/XAUUSD_M1.csv; run_barhold_test.bat). OHLC-only approximations cannot settle it (optimistic 15m bound hugely positive, pessimistic bound hugely negative) so M1 data is required.

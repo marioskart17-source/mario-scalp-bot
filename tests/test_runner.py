@@ -88,3 +88,22 @@ def test_order_send_styles():
     for m in (OnlyFields(), RequestKw(), Positional()):
         mt5util._STYLE.clear()
         assert mt5util.order_send(m, dict(symbol="XAUUSD")).retcode == 10009
+
+
+def test_barhold_enters_midcandle_and_exits_at_close(tmp_path):
+    r = BotRunner(mt5=FakeMT5(seed=7, vol=0.5, bar_every=60), log_path=str(tmp_path / "t.csv"), poll_s=0.002)
+    r.start({"mode": "barhold", "tf": "M1", "trigger": 0.3, "sl": 6, "max_daily_loss": 100, "equity_stop_pct": 0})
+    t0 = time.time()
+    while time.time() - t0 < 30 and len(r.trades()) < 4:
+        time.sleep(0.05)
+    r.stop()
+    assert r.state["error"] is None and len(r.trades()) >= 4
+    why = {t["close_reason"] for t in r.trades()}
+    assert "candle close" in why or "candle closed" in why
+
+
+def test_barhold_settings():
+    s = clean_settings({"mode": "barhold", "tf": "M15", "trigger": 2, "sl": 6})
+    assert s["mode"] == "barhold"
+    with pytest.raises(ValueError):
+        clean_settings({"mode": "barhold", "wait_frac": 0.6, "until_frac": 0.5})

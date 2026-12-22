@@ -43,7 +43,8 @@ class FakeMT5:
     def symbol_info_tick(self, s):
         import time; time.sleep(0.002)
         bid, ask = self._step()
-        return NS(bid=bid, ask=ask, time_msc=self.n)
+        frac = (self.calls % self.bar_every) / self.bar_every
+        return NS(bid=bid, ask=ask, time_msc=self.n, time=int(self.bars[-1][0] * 60 + 1_700_000_000 + frac * 60))
 
     def copy_rates_from_pos(self, s, tf, a, n):
         self.calls += 1; self._step()
