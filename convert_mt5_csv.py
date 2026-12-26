@@ -44,20 +44,28 @@ def _read(path: str) -> pd.DataFrame:
         enc = "utf-8"
     first = head.decode(enc if enc != "utf-16" else "utf-16", errors="ignore").splitlines()[0] if head else ""
     sep = "\t" if "\t" in first else ";" if first.count(";") > first.count(",") else ","
-    df = pd.read_csv(path, sep=sep, encoding=enc, engine="c", index_col=False)
+    first = first.lstrip("\ufeff").strip()
+    dated = bool(re.match(r"^\d{4}[.\-/]\d{2}[.\-/]\d{2}[ T]\d{2}:\d{2}", first))      # 2026.09.07 20:30,4412.20000,...
+    df = pd.read_csv(path, sep=sep, encoding=enc, engine="c", index_col=False, header=None if dated else "infer")
     cols = [str(c).strip() for c in df.columns]
-    if len(cols) >= 5 and all(re.fullmatch(r"-?\d+(\.\d+)?", c) for c in cols[:5]):
-        # No header row: pandas used the first DATA row as column names (e.g. 202609072030,441220000,441251000,441125000,441132000,42,0).
+    if dated or (len(cols) >= 5 and all(re.fullmatch(r"-?\d+(\.\d+)?", c) for c in cols[:5])):
+        # No header row (e.g. "2026.09.07 20:30,4412.20000,4412.51000,4411.25000,4411.32000,42,0" or "202609072030,441220000,...").
         df = pd.read_csv(path, sep=sep, encoding=enc, header=None, index_col=False, usecols=range(5), names=["time", "open", "high", "low", "close"], dtype=str)
         t = df["time"].str.strip()
-        df["time"] = (pd.to_datetime(t, format="%Y%m%d%H%M", errors="coerce") if t.str.fullmatch(r"\d{12}").mean() > 0.9
-                      else pd.to_datetime(t, errors="coerce")).dt.strftime("%Y-%m-%d %H:%M:%S")
+        if t.str.fullmatch(r"\d{12}").mean() > 0.9:
+            dt = pd.to_datetime(t, format="%Y%m%d%H%M", errors="coerce")
+        else:
+            dt = pd.to_datetime(t.str.replace(r"^(\d{4})[./](\d{2})[./](\d{2})", r"\1-\2-\3", regex=True), errors="coerce")
+        df["time"] = dt.dt.strftime("%Y-%m-%d %H:%M:%S")
+        has_dot = bool(df["close"].str.contains(".", regex=False).any())
         for c in ("open", "high", "low", "close"):
             df[c] = pd.to_numeric(df[c], errors="coerce")
         scale = 1.0
-        for sc in (1e5, 1e4, 1e3, 1e2, 1.0):                         # pick the scale that gives a sensible price
-            if 0.1 < df["close"].median() / sc < 100000:
-                scale = sc; break
+        if not has_dot:                                              # integer prices: find the scale that gives a believable price
+            scale = 1e5
+            for sc in (1e5, 1e4, 1e3, 1e2, 1.0):
+                if 50 <= df["close"].median() / sc <= 50000:
+                    scale = sc; break
         for c in ("open", "high", "low", "close"):
             df[c] = df[c] / scale
         print(f"Headerless file detected: {len(df):,} rows, prices divided by {scale:g}.")
