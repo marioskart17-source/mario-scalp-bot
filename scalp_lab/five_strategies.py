@@ -48,15 +48,16 @@ def tsmom(df, sym, lookback=60):
     return _res(rows, f"2 Momentum: hold the {lookback}-day direction")
 
 
-def session_breakout(df, sym, stop_mult=1.0):
+def session_rows(df, sym="XAU", stop_mult=1.0, asia=(0, 7), window_end=12, exit_hour=17, max_stop=None):
+    """Trades as (entry_time, bps, side, pnl_in_price_units)."""
     t = df.timestamp; day = t.dt.floor("D"); hr = t.dt.hour + t.dt.minute / 60
     o, h, l, c = (df[k].to_numpy() for k in ("open", "high", "low", "close")); rows = []
     for d, g in df.groupby(day):
         idx = g.index.to_numpy()
         if len(idx) < 60: continue
-        hh = hr[idx].to_numpy(); asia = idx[(hh >= 0) & (hh < 7)]; trade = idx[(hh >= 7) & (hh < 12)]
-        if len(asia) < 20 or not len(trade): continue
-        hi, lo = h[asia].max(), l[asia].min(); rng = hi - lo
+        hh = hr[idx].to_numpy(); asia_i = idx[(hh >= asia[0]) & (hh < asia[1])]; trade = idx[(hh >= asia[1]) & (hh < window_end)]
+        if len(asia_i) < 20 or not len(trade): continue
+        hi, lo = h[asia_i].max(), l[asia_i].min(); rng = hi - lo
         if rng <= 0: continue
         side = 0
         for k in trade:
@@ -65,13 +66,19 @@ def session_breakout(df, sym, stop_mult=1.0):
         if not side: continue
         j = k + 1
         if j >= len(c) or day.iloc[j] != d: continue
-        e = o[j]; stop = e - side * rng * stop_mult; px = None
+        e = o[j]; sd = rng * stop_mult
+        if max_stop and sd > max_stop: continue
+        stop = e - side * sd; px = None
         for m in range(j, idx[-1] + 1):
-            if hr.iloc[m] >= 17: px = o[m]; break
+            if hr.iloc[m] >= exit_hour: px = o[m]; break
             if (side == 1 and l[m] <= stop) or (side == -1 and h[m] >= stop): px = stop; break
         if px is None: px = c[idx[-1]]
-        rows.append((t.iloc[j], (side * (px - e) - COST[sym]) / e * 1e4, side))
-    return _res(rows, "4 Session breakout (Asian range, London morning)")
+        rows.append((t.iloc[j], (side * (px - e) - COST[sym]) / e * 1e4, side, side * (px - e) - COST[sym]))
+    return rows
+
+
+def session_breakout(df, sym, stop_mult=1.0):
+    return _res(session_rows(df, sym, stop_mult), "4 Session breakout (Asian range, London morning)")
 
 
 def pullback(df, sym, rsi_n=14, lo=35, hi=65):

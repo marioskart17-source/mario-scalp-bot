@@ -10,6 +10,8 @@ STRATS = {
     "pullback": ("Pullback in trend (gold 15m history)", "ohlc", dict(kind="pullback")),
     "fade_spike": ("Spike fade (gold 15m history)", "ohlc", dict(kind="spike", mult=2.0, mode="fade")),
     "follow_spike": ("Spike follow (gold 15m history)", "ohlc", dict(kind="spike", mult=2.0, mode="follow")),
+    "session_gold": ("London breakout of the Asian range, gold, stop = 1 x range, no risk cap", "session", dict(max_stop=None)),
+    "session_gold_cap": ("London breakout of the Asian range, gold, skip days with a stop above $30", "session", dict(max_stop=30)),
     "barhold_m15": ("Candle-hold M15: enter after a $2 move, exit at candle close (needs 1-minute data)", "barhold", dict(tf=15, trigger=2.0)),
     "trend_h1": ("Trend breakout 40/20, long+short (gold 1h, from 15m data)", "trend", dict(rule="1h", n_in=40, n_out=20)),
     "trend_h4": ("Trend breakout 40/20, long-only (gold 4h, from 15m data)", "trend", dict(rule="4h", n_in=40, n_out=20, long_only=True)),
@@ -50,6 +52,20 @@ def run(key: str, months: int, initial: float, lot: float, data_dir: str = "data
         return _summary(list(tr["exit_time"].astype(str)), list(tr["side"]), pnl, initial, label,
                         f"{len(df):,} gold 15m bars ({df['timestamp'].iloc[0].date()} to {df['timestamp'].iloc[-1].date()}), "
                         f"take profit $4, stop $8, max hold 16 bars, spread/slippage/swap included, {lot} lots. Past data, not financial advice.")
+    if kind == "session":
+        from .data import load_ohlc
+        from .five_strategies import session_rows
+        path = os.path.join(data_dir, "XAUUSD_M15.csv")
+        if not os.path.exists(path):
+            raise FileNotFoundError("data/XAUUSD_M15.csv not found.")
+        df = load_ohlc(path)
+        if months:
+            df = df[df["timestamp"] >= df["timestamp"].iloc[-1] - pd.Timedelta(days=30.4 * months)].reset_index(drop=True)
+        rows = session_rows(df, "XAU", 1.0, max_stop=params["max_stop"])
+        pnl = np.array([r[3] for r in rows]) * 100 * lot
+        return _summary([str(r[0]) for r in rows], [r[2] for r in rows], pnl, initial, label,
+                        "Asian range 00:00-07:00 UTC; first 15-minute close outside it between 07:00 and 12:00 UTC; exit 17:00 UTC or at the stop. "
+                        "Most of the profit came from 2026, when gold became much more volatile (and the risk per trade grew with it). Past data, not financial advice.")
     if kind == "barhold":
         from .data import load_ohlc
         from .barhold_test import run as bh_run

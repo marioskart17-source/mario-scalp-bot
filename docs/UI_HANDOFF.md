@@ -57,3 +57,9 @@ Done and verified with screenshots on a fake MT5 (not yet on the real MT5): Dash
 ## Candle-hold mode (2026-12-22)
 Owner's idea: enter only after price has moved $X from the current candle's open, hold to just before the candle closes, wide safety stop only.
 Mode `barhold` in runner.py; honest 1-minute test in `scalp_lab/barhold_test.py` (needs data/XAUUSD_M1.csv; run_barhold_test.bat). OHLC-only approximations cannot settle it (optimistic 15m bound hugely positive, pessimistic bound hugely negative) so M1 data is required.
+
+## Session breakout (2026-12-26)
+Mode `session` (runner.py `session_signal`, `_loop_session`), backtests `session_gold` / `session_gold_cap`, preset "London breakout (gold)".
+Finding: +$1,307 at 0.01 lot over 2024-26 BUT $1,116 of it in 2026 (Asian range median $52, max $482). Capping the stop at $30 leaves +$58 with 2025 negative.
+So the edge lives in high-volatility days where the risk per trade is large. Not a small-risk strategy for a ~$1,000 account. Treat as unproven.
+`python -m scalp_lab.five_strategies --dir data` reproduces the comparison (needs XAU.csv EUR.csv GBP.csv JPY.csv).

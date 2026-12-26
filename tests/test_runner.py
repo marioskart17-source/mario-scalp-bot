@@ -107,3 +107,58 @@ def test_barhold_settings():
     assert s["mode"] == "barhold"
     with pytest.raises(ValueError):
         clean_settings({"mode": "barhold", "wait_frac": 0.6, "until_frac": 0.5})
+
+
+def _bars(day0, asia_hi=2010.0, asia_lo=2000.0, breakout=1):
+    b = []
+    for i in range(28 * 2 + 8):                         # 00:00 -> ~09:00 UTC in 15 min steps
+        t = day0 + i * 900
+        if t < day0 + 7 * 3600:
+            b.append((t, 2005, asia_hi if i % 7 == 0 else 2008, asia_lo if i % 5 == 0 else 2002, 2005))
+        else:
+            c = (asia_hi + 3) if breakout == 1 else (asia_lo - 3) if breakout == -1 else 2005
+            b.append((t, 2005, max(c, 2006), min(c, 2004), c))
+    return b
+
+
+def test_session_signal():
+    from scalp_lab.runner import session_signal
+    d0 = 1_800_000_000 // 86400 * 86400
+    assert session_signal(_bars(d0, breakout=1), d0)[0] == 1
+    assert session_signal(_bars(d0, breakout=-1), d0)[0] == -1
+    assert session_signal(_bars(d0, breakout=0), d0)[0] == 0
+    assert session_signal(_bars(d0, asia_hi=2001.5, asia_lo=2001.0, breakout=1), d0, min_range=3.0)[0] == 0   # range too small
+    assert session_signal(_bars(d0)[:10], d0)[0] == 0                                                       # not enough Asian bars
+
+
+def test_session_mode_trades_once_and_exits(tmp_path):
+    from tests.fake_mt5 import FakeMT5
+    d0 = 1_800_000_000 // 86400 * 86400
+    clock = {"t": d0 + 8 * 3600 + 60}
+    class F(FakeMT5):
+        def copy_rates_from_pos(self, s, tf, a, n):
+            import numpy as np
+            rows = _bars(d0, breakout=1) + [(d0 + 8 * 3600 + 900, 2013, 2014, 2012, 2013)]
+            return np.array(rows, dtype=[("time", "i8"), ("open", "f8"), ("high", "f8"), ("low", "f8"), ("close", "f8")])
+        def symbol_info_tick(self, s):
+            t = super().symbol_info_tick(s); t.time = int(clock["t"]); return t
+    r = BotRunner(mt5=F(seed=3, vol=0.05), log_path=str(tmp_path / "t.csv"), poll_s=0.002)
+    r.clock = lambda: clock["t"]
+    r.start({"mode": "session", "tf": "M15", "max_stop": 60, "max_daily_loss": 100, "equity_stop_pct": 0})
+    t0 = time.time()
+    while time.time() - t0 < 10 and not r.state.get("open"):
+        time.sleep(0.02)
+    assert r.state.get("open") and r.state["open"]["side"] == "buy"
+    time.sleep(0.3); assert len([e for e in r.events if "Opened" in str(e)]) == 1      # only one trade per day
+    clock["t"] = d0 + 17 * 3600 + 5                                                      # session end
+    t0 = time.time()
+    while time.time() - t0 < 10 and len(r.trades()) < 1:
+        time.sleep(0.02)
+    r.stop()
+    assert r.state["error"] is None and r.trades()[0]["close_reason"] == "session end"
+
+
+def test_session_settings():
+    assert clean_settings({"mode": "session", "tf": "M15"})["max_stop"] == 30.0
+    with pytest.raises(ValueError):
+        clean_settings({"mode": "session", "max_stop": 500})
