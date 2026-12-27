@@ -25,6 +25,7 @@ try another --server-tz.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from collections import Counter
@@ -126,6 +127,7 @@ def convert(src: str, dst: str, server_tz: str = "ny7") -> pd.DataFrame:
     out = out.sort_values("timestamp").drop_duplicates("timestamp").reset_index(drop=True)
     dropped = before - len(out)
 
+    os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
     out.to_csv(dst, index=False)
 
     # ---- report + week-open sanity check
