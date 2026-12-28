@@ -12,7 +12,7 @@ from .data import load_ohlc
 COST = 0.20     # spread $0.15 + slippage $0.05 per trade, price units
 
 
-def run(m1: pd.DataFrame, tf_min: int = 15, trigger: float = 2.0, wait: float = 0.33, until: float = 0.7, sl: float = 6.0, cost: float = COST) -> pd.DataFrame:
+def run(m1: pd.DataFrame, tf_min: int = 15, trigger: float = 2.0, wait: float = 0.33, until: float = 0.7, sl: float = 6.0, cost: float = COST, hours: tuple | None = None) -> pd.DataFrame:
     t = m1["timestamp"]; grp = (t.dt.floor(f"{tf_min}min")).to_numpy()
     o = m1["open"].to_numpy(); h = m1["high"].to_numpy(); l = m1["low"].to_numpy(); c = m1["close"].to_numpy()
     starts = np.r_[0, np.flatnonzero(grp[1:] != grp[:-1]) + 1, len(grp)]
@@ -21,6 +21,8 @@ def run(m1: pd.DataFrame, tf_min: int = 15, trigger: float = 2.0, wait: float = 
         n = b - a
         if n < tf_min * 0.8:
             continue                                            # incomplete candle (gap / weekend)
+        if hours is not None and not (hours[0] <= t.iloc[a].hour < hours[1]):
+            continue                                            # outside the allowed UTC hours
         bo = o[a]; i0 = int(np.ceil(wait * tf_min)); i1 = min(int(until * tf_min), n - 2)
         entry = side = None
         for k in range(i0, i1 + 1):                             # decision at the CLOSE of minute k, enter there
@@ -42,7 +44,31 @@ def summary(tr: pd.DataFrame, lot: float = 0.01) -> dict:
         return dict(trades=0)
     p = tr["pnl"].to_numpy() * 100 * lot; yr = tr["time"].dt.year.to_numpy()
     return dict(trades=len(p), win_pct=round(float((p > 0).mean()) * 100, 1), net=round(float(p.sum()), 2), avg=round(float(p.mean()), 3),
+                half1=round(float(p[:len(p) // 2].mean()), 3), half2=round(float(p[len(p) // 2:].mean()), 3),
                 stops=int((tr["why"] == "safety stop").sum()), by_year={int(y): round(float(p[yr == y].sum()), 2) for y in np.unique(yr)})
+
+
+def filters(path: str) -> None:
+    """Candle-hold only in the busy hours (UTC). Short table: trades, win %, avg $/trade (0.01 lot), first-half and second-half avg."""
+    m1 = load_ohlc(path)
+    print(f"{len(m1):,} one-minute bars, {m1['timestamp'].iloc[0].date()} to {m1['timestamp'].iloc[-1].date()} (0.01 lot, costs included)")
+    wins = {"all hours": None, "London 07-12": (7, 12), "New York 13-17": (13, 17), "London+NY 07-17": (7, 17), "Asia 00-07": (0, 7)}
+    best = []
+    for name, hw in wins.items():
+        print(f"\n{name}")
+        for tf in (15, 30, 60):
+            for trig in (2.0, 3.0, 5.0):
+                s = summary(run(m1, tf, trig, sl=6.0, hours=hw))
+                if s.get("trades", 0) < 30:
+                    continue
+                print(f"  M{tf:<2d} ${trig:<3}: trades {s['trades']:<5} win {s['win_pct']:<5}% avg {s['avg']:+.3f}  1st half {s['half1']:+.3f}  2nd half {s['half2']:+.3f}")
+                best.append((s["avg"], name, tf, trig, s["half1"], s["half2"]))
+    best.sort(reverse=True)
+    print("\nTOP 3 by average per trade:")
+    for b in best[:3]:
+        print(f"  {b[1]} M{b[2]} ${b[3]}: avg {b[0]:+.3f}  (halves {b[4]:+.3f} / {b[5]:+.3f})")
+    ok = [b for b in best if b[0] > 0 and b[4] > 0 and b[5] > 0]
+    print("\nPositive in BOTH halves:", len(ok), "of", len(best), "settings. Only several nearby ones positive = promising. Not financial advice.")
 
 
 def main(path: str) -> None:
@@ -55,4 +81,5 @@ def main(path: str) -> None:
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(); ap.add_argument("--data", default="data/XAUUSD_M1.csv"); main(ap.parse_args().data)
+    ap = argparse.ArgumentParser(); ap.add_argument("--data", default="data/XAUUSD_M1.csv"); ap.add_argument("--filters", action="store_true")
+    a = ap.parse_args(); (filters if a.filters else main)(a.data)
