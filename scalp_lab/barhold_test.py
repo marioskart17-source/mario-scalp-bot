@@ -71,6 +71,25 @@ def filters(path: str) -> None:
     print("\nPositive in BOTH halves:", len(ok), "of", len(best), "settings. Only several nearby ones positive = promising. Not financial advice.")
 
 
+def asia(path: str) -> None:
+    """Stress test of the only lead: Asia hours, 60-min candles. Higher costs, nearby triggers, month by month."""
+    m1 = load_ohlc(path)
+    print(f"{len(m1):,} one-minute bars, {m1['timestamp'].iloc[0].date()} to {m1['timestamp'].iloc[-1].date()} (0.01 lot). Asia 00-07 UTC, M60")
+    print("\nAVG $ per trade. Rows = trigger. Columns = cost per trade (spread+slippage, in $/oz). Real Asia spreads can be wider than 0.20.")
+    print("trigger   cost0.20  cost0.40  cost0.60  cost0.80   trades")
+    for trig in (2.0, 3.0, 4.0, 5.0, 6.0, 8.0):
+        r = [summary(run(m1, 60, trig, sl=6.0, cost=c, hours=(0, 7))) for c in (0.2, 0.4, 0.6, 0.8)]
+        print(f"${trig:<6}   " + "  ".join(f"{x.get('avg', 0):+.3f}  " for x in r) + f"  {r[0].get('trades', 0)}")
+    tr = run(m1, 60, 5.0, sl=6.0, cost=0.4, hours=(0, 7))
+    if tr.empty:
+        print("\nNo trades at trigger $5."); return
+    tr["m"] = tr["time"].dt.strftime("%Y-%m")
+    print("\nMonth by month (trigger $5, cost 0.40): trades, avg $/trade")
+    for m, g in tr.groupby("m"):
+        print(f"  {m}: {len(g):<4} {g['pnl'].mean() * 1.0:+.3f}")
+    print("\nPromising only if it stays positive at cost 0.40-0.60 AND in most months AND for several triggers. Not financial advice.")
+
+
 def main(path: str) -> None:
     m1 = load_ohlc(path)
     print(f"{len(m1):,} one-minute bars, {m1['timestamp'].iloc[0].date()} to {m1['timestamp'].iloc[-1].date()} (0.01 lot, costs included)\n")
@@ -81,5 +100,5 @@ def main(path: str) -> None:
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(); ap.add_argument("--data", default="data/XAUUSD_M1.csv"); ap.add_argument("--filters", action="store_true")
-    a = ap.parse_args(); (filters if a.filters else main)(a.data)
+    ap = argparse.ArgumentParser(); ap.add_argument("--data", default="data/XAUUSD_M1.csv"); ap.add_argument("--filters", action="store_true"); ap.add_argument("--asia", action="store_true")
+    a = ap.parse_args(); (asia if a.asia else filters if a.filters else main)(a.data)
