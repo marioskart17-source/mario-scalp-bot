@@ -18,8 +18,8 @@ DEFAULTS = dict(mode="stack", symbol="XAUUSD", tf="M1", lot=0.01, sl=0.8, tp=2.4
 def clean_settings(d: dict | None) -> dict:
     """Validate user settings with hard caps. Raises ValueError on anything unsafe."""
     s = dict(DEFAULTS); s.update({k: v for k, v in (d or {}).items() if k in DEFAULTS})
-    if s["mode"] not in ("stack", "candle", "barhold", "session"):
-        raise ValueError("Mode must be stack, candle, barhold or session.")
+    if s["mode"] not in ("stack", "candle", "barhold", "session", "combo"):
+        raise ValueError("Mode must be stack, candle, barhold, session or combo.")
     s["symbol"] = str(s["symbol"]).strip().upper()
     if not s["symbol"].startswith("XAU"):
         raise ValueError("This bot is gold only (symbol must start with XAU).")
@@ -174,7 +174,7 @@ class BotRunner:
     # ---- the loop
     def _run(self, s: dict) -> None:
         try:
-            {"stack": self._loop_stack, "barhold": self._loop_barhold, "session": self._loop_session}.get(s["mode"], self._loop)(s)
+            {"stack": self._loop_stack, "barhold": self._loop_barhold, "session": self._loop_session, "combo": self._loop_combo}.get(s["mode"], self._loop)(s)
         except Exception as e:                                         # show errors on the page instead of dying silently
             self.state["error"] = f"{type(e).__name__}: {e}"; self.event(f"ERROR {e}")
         finally:
@@ -456,6 +456,151 @@ class BotRunner:
                                     self.signals.appendleft(dict(t=time.time(), side=cur["side"], symbol=s["symbol"], price=r.price))
                             else:
                                 traded_day = None; self.reject(m, r)
+            if os.path.exists("STOP.txt"):
+                self.event("STOP.txt found."); break
+            self.stop_evt.wait(self.poll_s)
+        close_ours("stopped"); time.sleep(min(0.5, self.poll_s * 2)); reap()
+
+
+    # ---- Asia candle-hold (00-07 UTC, hourly candles) then London breakout (07-12 UTC), one switch. Also logs the real spread.
+    def _loop_combo(self, s: dict) -> None:
+        m = self.mt5()
+        if not m.initialize():
+            raise RuntimeError(f"MT5 initialize failed: {m.last_error()}")
+        ai = m.account_info()
+        if ai is None or ai.trade_mode != m.ACCOUNT_TRADE_MODE_DEMO:
+            raise RuntimeError("Not a DEMO account. Refusing to run.")
+        info = m.symbol_info(s["symbol"])
+        if info is None or not m.symbol_select(s["symbol"], True):
+            raise RuntimeError(f"Symbol {s['symbol']} not available in MT5 Market Watch.")
+        fm = info.filling_mode
+        fill = m.ORDER_FILLING_IOC if fm & 2 else m.ORDER_FILLING_FOK if fm & 1 else m.ORDER_FILLING_RETURN
+        min_d = (info.trade_stops_level + 2) * info.point
+        os.makedirs(os.path.dirname(self.log_path) or ".", exist_ok=True)
+        spread_path = os.path.join(os.path.dirname(self.log_path) or ".", "spread_log.csv")
+        if not os.path.exists(spread_path):
+            with open(spread_path, "w", newline="") as f:
+                csv.writer(f).writerow(["utc", "hour", "bid", "ask", "spread"])
+        new_file = not os.path.exists(self.log_path) or os.path.getsize(self.log_path) == 0
+        self.state["account"] = ai.login
+        self.event(f"Started on DEMO account {ai.login}, lot {s['lot']}: Asia candle-hold 00-07 UTC (hourly candles, enter after a ${s['trigger']} move, stop ${s['sl']}), then London breakout 07-{s['trade_end_h']} UTC.")
+        if new_file:
+            with open(self.log_path, "w", newline="") as f:
+                csv.writer(f).writerow(LOG_HEADER)
+        traded_day = None; entered_bar = None; cur = None; day = None; trades = 0; pnl_day = 0.0; last_spr = 0.0
+
+        def ours():
+            return [x for x in (m.positions_get(symbol=s["symbol"]) or []) if x.magic == MAGIC]
+
+        def close_ours(reason: str):
+            for pos in ours():
+                tk_ = m.symbol_info_tick(s["symbol"])
+                _ord(m, dict(action=m.TRADE_ACTION_DEAL, symbol=s["symbol"], volume=pos.volume,
+                    type=m.ORDER_TYPE_SELL if pos.type == 0 else m.ORDER_TYPE_BUY, position=pos.ticket,
+                    price=tk_.bid if pos.type == 0 else tk_.ask, deviation=20, magic=MAGIC,
+                    comment="candle_bot close", type_filling=fill))
+            if cur:
+                cur["reason"] = reason
+
+        def reap():
+            nonlocal cur, pnl_day, trades
+            if cur and not ours():
+                deals = m.history_deals_get(position=cur["ticket"]) or []
+                pnl = sum(x.profit + x.commission + x.swap for x in deals)
+                pnl_day += pnl; trades += 1
+                with open(self.log_path, "a", newline="") as f:
+                    csv.writer(f).writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()), cur["side"], cur["entry"],
+                                            cur["spr"], cur.get("reason", "broker sl/tp"), round(pnl, 2)])
+                self.event(f"Closed {cur['side']} ({cur.get('phase', '')}, {cur.get('reason', 'stop/target')}): {pnl:+.2f}")
+                cur = None
+
+        def opened(r, side, tk_, phase, bt=None):
+            nonlocal cur
+            time.sleep(min(0.3, self.poll_s)); mine = ours()
+            if mine:
+                cur = dict(ticket=mine[0].ticket, s=side, side="buy" if side == 1 else "sell", entry=r.price,
+                           spr=round(tk_.ask - tk_.bid, 3), phase=phase, bt=bt)
+                self.rejects = 0
+                self.signals.appendleft(dict(t=time.time(), side=cur["side"], symbol=s["symbol"], price=r.price))
+
+        while not self.stop_evt.is_set():
+            now = self.clock(); dkey = int(now // 86400); hour = (now % 86400) / 3600
+            if dkey != day:
+                day, trades, pnl_day = dkey, 0, 0.0; self.state["halted"] = None
+            reap()
+            ai = m.account_info()
+            self.state.update(balance=getattr(ai, "balance", None), equity=getattr(ai, "equity", None),
+                              today_pnl=round(pnl_day, 2), today_trades=trades,
+                              open=None if not cur else dict(side=cur["side"], entry=cur["entry"], held=0))
+            tk = m.symbol_info_tick(s["symbol"])
+            if tk and now - last_spr >= 60:                              # real spread by hour, for the cost check
+                last_spr = now
+                try:
+                    with open(spread_path, "a", newline="") as f:
+                        csv.writer(f).writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now)), round(hour, 2), tk.bid, tk.ask, round(tk.ask - tk.bid, 3)])
+                except OSError:
+                    pass
+            if cur and tk:
+                if cur["phase"] == "london":
+                    if hour >= s["exit_h"]:
+                        close_ours("session end")
+                else:
+                    rr_ = m.copy_rates_from_pos(s["symbol"], m.TIMEFRAME_H1, 0, 1)
+                    if rr_ is not None and len(rr_):
+                        bt_ = int(rr_[-1]["time"])
+                        if bt_ != cur["bt"]:
+                            close_ours("candle closed")                  # the hour we traded has ended
+                        elif tk.time - bt_ >= 3600 - s["close_before_s"]:
+                            close_ours("candle close")                   # leave just before the hour ends
+            if tk and not cur and not ours() and not self.state["halted"]:
+                if hour < 7:                                             # ---- Asia: candle-hold on hourly candles
+                    rr_ = m.copy_rates_from_pos(s["symbol"], m.TIMEFRAME_H1, 0, 1)
+                    if rr_ is not None and len(rr_):
+                        bt_ = int(rr_[-1]["time"]); elapsed = tk.time - bt_; o_ = float(rr_[-1]["open"])
+                        if entered_bar != bt_ and s["wait_frac"] * 3600 <= elapsed <= s["until_frac"] * 3600 and tk.ask - tk.bid <= s["max_spread"]:
+                            if not day_ok(trades, pnl_day, s["max_trades_day"], s["max_daily_loss"]):
+                                self.state["halted"] = "Daily limit reached (trades or loss). Waiting for tomorrow."; self.event(self.state["halted"])
+                            else:
+                                move = (tk.bid + tk.ask) / 2 - o_
+                                sig = 1 if move >= s["trigger"] else -1 if move <= -s["trigger"] else 0
+                                if sig:
+                                    entered_bar = bt_; px = tk.ask if sig == 1 else tk.bid
+                                    r = _send(m, dict(action=m.TRADE_ACTION_DEAL, symbol=s["symbol"], volume=s["lot"],
+                                        type=m.ORDER_TYPE_BUY if sig == 1 else m.ORDER_TYPE_SELL, price=px,
+                                        sl=round(px - sig * max(s["sl"], min_d), info.digits), tp=0.0,
+                                        deviation=20, magic=MAGIC, comment="asia_hold", type_filling=fill))
+                                    if r is not None and r.retcode == m.TRADE_RETCODE_DONE:
+                                        opened(r, sig, tk, "asia", bt_)
+                                        if cur:
+                                            self.event(f"Asia: opened {cur['side']} at {r.price} ({move:+.2f} into the hour)")
+                                    else:
+                                        self.reject(m, r)
+                elif traded_day != dkey and hour < s["trade_end_h"] + 0.25:   # ---- London breakout, one trade a day
+                    rates = m.copy_rates_from_pos(s["symbol"], m.TIMEFRAME_M15, 0, 200)
+                    if rates is not None and len(rates) > 30:
+                        off = round((tk.time - now) / 900) * 900
+                        bars = [(float(r_["time"]) - off, float(r_["open"]), float(r_["high"]), float(r_["low"]), float(r_["close"])) for r_ in rates[:-1]]
+                        side, hi, lo = session_signal(bars, dkey * 86400, 7, s["trade_end_h"], s["min_range"])
+                        if side and not day_ok(trades, pnl_day, s["max_trades_day"], s["max_daily_loss"]):
+                            self.state["halted"] = "Daily limit reached. Waiting for tomorrow."; self.event(self.state["halted"])
+                        elif side:
+                            px = tk.ask if side == 1 else tk.bid; sd = max((hi - lo) * s["stop_mult"], min_d)
+                            traded_day = dkey
+                            if sd > s["max_stop"]:
+                                self.event(f"Skipped London: Asian range ${hi - lo:.1f} makes the stop ${sd:.1f}, above your ${s['max_stop']:.0f} limit.", "system")
+                            elif tk.ask - tk.bid > s["max_spread"]:
+                                self.event("Skipped London: spread too wide.", "system")
+                            else:
+                                r = _send(m, dict(action=m.TRADE_ACTION_DEAL, symbol=s["symbol"], volume=s["lot"],
+                                    type=m.ORDER_TYPE_BUY if side == 1 else m.ORDER_TYPE_SELL, price=px,
+                                    sl=round(px - side * sd, info.digits), tp=0.0,
+                                    deviation=20, magic=MAGIC, comment="session", type_filling=fill))
+                                if r is not None and r.retcode == m.TRADE_RETCODE_DONE:
+                                    opened(r, side, tk, "london")
+                                    if cur:
+                                        self.event(f"London: opened {cur['side']} at {r.price}: broke the Asian range {lo:.2f}-{hi:.2f}, stop ${sd:.1f}")
+                                else:
+                                    traded_day = None; self.reject(m, r)
             if os.path.exists("STOP.txt"):
                 self.event("STOP.txt found."); break
             self.stop_evt.wait(self.poll_s)

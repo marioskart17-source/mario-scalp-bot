@@ -1,4 +1,4 @@
-import time, pytest
+import os, time, pytest
 from scalp_lab.runner import BotRunner, clean_settings, compute_stats
 from tests.fake_mt5 import FakeMT5
 
@@ -162,3 +162,59 @@ def test_session_settings():
     assert clean_settings({"mode": "session", "tf": "M15"})["max_stop"] == 30.0
     with pytest.raises(ValueError):
         clean_settings({"mode": "session", "max_stop": 500})
+
+
+def _combo_fake(d0, clock, hour_open, price):
+    import numpy as np
+    from tests.fake_mt5 import FakeMT5
+    class F(FakeMT5):
+        def copy_rates_from_pos(self, s, tf, a, n):
+            if tf == self.TIMEFRAME_H1:
+                bt = d0 + hour_open * 3600
+                return np.array([(bt, 2000.0, 2010.0, 1999.0, 2006.0)], dtype=[("time", "i8"), ("open", "f8"), ("high", "f8"), ("low", "f8"), ("close", "f8")])
+            rows = _bars(d0, breakout=0) if clock["t"] < d0 + 7 * 3600 else _bars(d0, breakout=1) + [(d0 + 8 * 3600 + 900, 2013, 2014, 2012, 2013)]
+            return np.array(rows, dtype=[("time", "i8"), ("open", "f8"), ("high", "f8"), ("low", "f8"), ("close", "f8")])
+        def symbol_info_tick(self, s):
+            t = super().symbol_info_tick(s); t.time = int(clock["t"]); self.px = price["p"]; t.bid, t.ask = price["p"] - 0.075, price["p"] + 0.075; return t
+    return F(seed=3, vol=0.0)
+
+
+def test_combo_asia_then_london(tmp_path):
+    d0 = 1_800_000_000 // 86400 * 86400
+    clock = {"t": d0 + 2 * 3600 + 25 * 60}                    # 02:25 UTC, 25 min into the 02:00 hour
+    price = {"p": 2007.0}                                     # +7 from the hour's open (trigger 6)
+    r = BotRunner(mt5=_combo_fake(d0, clock, 2, price), log_path=str(tmp_path / "t.csv"), poll_s=0.002)
+    r.clock = lambda: clock["t"]
+    r.start({"mode": "combo", "trigger": 6, "sl": 6, "max_stop": 60, "max_daily_loss": 100, "equity_stop_pct": 0})
+    t0 = time.time()
+    while time.time() - t0 < 10 and not r.state.get("open"):
+        time.sleep(0.02)
+    assert r.state.get("open") and r.state["open"]["side"] == "buy"
+    time.sleep(0.2); assert len([e for e in r.events if "Asia: opened" in str(e)]) == 1    # one trade per hourly candle
+    clock["t"] = d0 + 2 * 3600 + 3596                         # 4 seconds before the hour ends
+    t0 = time.time()
+    while time.time() - t0 < 10 and len(r.trades()) < 1:
+        time.sleep(0.02)
+    assert r.trades()[0]["close_reason"] == "candle close"
+    clock["t"] = d0 + 8 * 3600 + 60; price["p"] = 2013.0      # London window: breakout above the Asian range
+    t0 = time.time()
+    while time.time() - t0 < 10 and not r.state.get("open"):
+        time.sleep(0.02)
+    assert r.state.get("open") and any("London: opened" in str(e) for e in r.events)
+    clock["t"] = d0 + 17 * 3600 + 5
+    t0 = time.time()
+    while time.time() - t0 < 10 and len(r.trades()) < 2:
+        time.sleep(0.02)
+    r.stop()
+    assert r.state["error"] is None and r.trades()[-1]["close_reason"] == "session end"
+    assert os.path.exists(tmp_path / "spread_log.csv")
+
+
+def test_combo_no_asia_trade_outside_hours_or_small_move(tmp_path):
+    d0 = 1_800_000_000 // 86400 * 86400
+    clock = {"t": d0 + 2 * 3600 + 25 * 60}; price = {"p": 2002.0}    # only +2, below the $6 trigger
+    r = BotRunner(mt5=_combo_fake(d0, clock, 2, price), log_path=str(tmp_path / "t.csv"), poll_s=0.002)
+    r.clock = lambda: clock["t"]
+    r.start({"mode": "combo", "trigger": 6, "sl": 6, "equity_stop_pct": 0})
+    time.sleep(0.5); r.stop()
+    assert not r.events or not any("opened" in str(e) for e in r.events) and r.state["error"] is None
